@@ -242,6 +242,7 @@ if (import.meta.main) {
 	import("node:net").then(({ createServer }) => {
 		const PIPE_NAME = "\\\\.\\pipe\\lime_ime";
 		const pipeServer = createServer((conn) => {
+			conn.on("error", () => {});
 			let chunks: Uint8Array[] = [];
 			conn.on("data", (chunk: Uint8Array) => {
 				chunks.push(new Uint8Array(chunk));
