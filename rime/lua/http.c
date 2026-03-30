@@ -108,7 +108,7 @@ static HttpResult do_http(const char *method, const char *url,
 
     HINTERNET hSession = WinHttpOpen(L"LIME/1.0", WINHTTP_ACCESS_TYPE_NO_PROXY, NULL, NULL, 0);
     if (!hSession) { free(wmethod); return r; }
-    WinHttpSetTimeouts(hSession, 30000, 30000, 30000, 30000);
+    WinHttpSetTimeouts(hSession, 3000, 3000, 10000, 10000);
 
     HINTERNET hConnect = WinHttpConnect(hSession, host, uc.nPort, 0);
     if (!hConnect) { WinHttpCloseHandle(hSession); free(wmethod); return r; }

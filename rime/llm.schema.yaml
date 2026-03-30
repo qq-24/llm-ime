@@ -15,7 +15,7 @@ switches:
       states: [半角, 全角]
     - name: simplification
       reset: 1
-      states: [汉字, 汉字]
+      states: [漢字, 汉字]
 
 engine:
     processors:
@@ -37,6 +37,9 @@ engine:
         - script_translator
         - lua_translator@*llm_pinyin*translator
         - punct_translator
+    filters:
+        - simplifier
+        - uniquifier
 
 translator:
     dictionary: luna_pinyin
@@ -46,6 +49,10 @@ translator:
     enable_user_dict: false
     enable_encoder: false
     initial_quality: -1
+
+simplifier:
+    option_name: simplification
+    opencc_config: t2s.json
 
 speller:
     alphabet: zyxwvutsrqponmlkjihgfedcba
