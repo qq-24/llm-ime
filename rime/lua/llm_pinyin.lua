@@ -56,7 +56,7 @@ function translator.func(input, seg, env)
     end
   end
 
-  -- 非阻塞获取输入框上下文（返回缓存结果，后台刷新）
+  -- 非阻塞读取输入框上下文（后台线程，返回缓存结果）
   local http = package.loaded["http"]
   if http and http.get_context then
     local ok2, surrounding = pcall(http.get_context, "200")

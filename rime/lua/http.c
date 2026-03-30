@@ -186,6 +186,97 @@ static int l_async_request(lua_State *L) {
     return 1;
 }
 
+// === UI Automation: 后台线程读取输入框文字 ===
+#include <initguid.h>
+#include <oleauto.h>
+
+DEFINE_GUID(CLSID_CUIAutomation, 0xff48dba4,0x60ef,0x4201,0xaa,0x87,0x54,0x10,0x3e,0xef,0x59,0x4e);
+DEFINE_GUID(IID_IUIAutomation, 0x30cbe57d,0xd9d0,0x452a,0xab,0x13,0x7a,0xc5,0xac,0x48,0x25,0xee);
+DEFINE_GUID(IID_IUIAutomationTextPattern, 0x32eba289,0x3583,0x42c9,0x9c,0x59,0x3b,0x6d,0x9a,0x1e,0x9b,0x6a);
+
+typedef struct IUIAutomation { struct { void *pad[8]; HRESULT (STDMETHODCALLTYPE *GetFocusedElement)(void*,void**); } *lpVtbl; } IUIAutomation;
+typedef struct IUIAutomationElement { struct { void *pad[10]; HRESULT (STDMETHODCALLTYPE *GetCurrentPattern)(void*,int,void**); } *lpVtbl; } IUIAutomationElement;
+typedef struct IUIAutomationTextPattern { struct { void *pad[7]; HRESULT (STDMETHODCALLTYPE *get_DocumentRange)(void*,void**); } *lpVtbl; } IUIAutomationTextPattern;
+typedef struct IUIAutomationTextRange { struct { void *pad[7]; HRESULT (STDMETHODCALLTYPE *GetText)(void*,int,BSTR*); } *lpVtbl; } IUIAutomationTextRange;
+typedef struct IUnknownVtbl2 { HRESULT (STDMETHODCALLTYPE *QI)(void*,REFIID,void**); ULONG (STDMETHODCALLTYPE *AddRef)(void*); ULONG (STDMETHODCALLTYPE *Release)(void*); } IUnknownVtbl2;
+
+static CRITICAL_SECTION ctx_lock;
+static int ctx_lock_init = 0;
+static char *ctx_cached = NULL;
+static volatile int ctx_fetching = 0;
+
+static DWORD WINAPI ctx_thread(LPVOID param) {
+    int max_len = (int)(intptr_t)param;
+    char *result = NULL;
+
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    int need_uninit = SUCCEEDED(hr);
+
+    IUIAutomation *uia = NULL;
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&uia);
+    if (SUCCEEDED(hr) && uia) {
+        IUIAutomationElement *el = NULL;
+        hr = uia->lpVtbl->GetFocusedElement(uia, (void**)&el);
+        if (SUCCEEDED(hr) && el) {
+            IUnknownVtbl2 *patUnk = NULL;
+            hr = el->lpVtbl->GetCurrentPattern(el, 10014, (void**)&patUnk);
+            IUIAutomationTextPattern *tp = NULL;
+            if (SUCCEEDED(hr) && patUnk) {
+                patUnk->QI(patUnk, &IID_IUIAutomationTextPattern, (void**)&tp);
+                patUnk->Release(patUnk);
+            }
+            if (tp) {
+                IUIAutomationTextRange *dr = NULL;
+                hr = tp->lpVtbl->get_DocumentRange(tp, (void**)&dr);
+                if (SUCCEEDED(hr) && dr) {
+                    BSTR text = NULL;
+                    hr = dr->lpVtbl->GetText(dr, max_len, &text);
+                    if (SUCCEEDED(hr) && text) {
+                        int len = WideCharToMultiByte(CP_UTF8,0,text,-1,NULL,0,NULL,NULL);
+                        result = (char*)malloc(len);
+                        WideCharToMultiByte(CP_UTF8,0,text,-1,result,len,NULL,NULL);
+                        SysFreeString(text);
+                    }
+                    ((IUnknownVtbl2*)dr->lpVtbl)->Release(dr);
+                }
+                ((IUnknownVtbl2*)tp->lpVtbl)->Release(tp);
+            }
+            ((IUnknownVtbl2*)el->lpVtbl)->Release(el);
+        }
+        ((IUnknownVtbl2*)uia->lpVtbl)->Release(uia);
+    }
+    if (need_uninit) CoUninitialize();
+
+    EnterCriticalSection(&ctx_lock);
+    free(ctx_cached);
+    ctx_cached = result;
+    ctx_fetching = 0;
+    LeaveCriticalSection(&ctx_lock);
+    return 0;
+}
+
+static int l_get_context(lua_State *L) {
+    if (!resolve_lua_api()) { pL_pushnil(L); return 1; }
+    if (!ctx_lock_init) { InitializeCriticalSection(&ctx_lock); ctx_lock_init = 1; }
+
+    int max_len = 200;
+    if (pL_gettop(L) >= 1 && lua_isstring(L, 1)) {
+        const char *s = lua_tostring(L, 1);
+        if (s) max_len = atoi(s);
+    }
+
+    EnterCriticalSection(&ctx_lock);
+    if (!ctx_fetching) {
+        ctx_fetching = 1;
+        HANDLE h = CreateThread(NULL, 0, ctx_thread, (LPVOID)(intptr_t)max_len, 0, NULL);
+        if (h) CloseHandle(h); else ctx_fetching = 0;
+    }
+    if (ctx_cached) pL_pushstring(L, ctx_cached);
+    else pL_pushnil(L);
+    LeaveCriticalSection(&ctx_lock);
+    return 1;
+}
+
 __declspec(dllexport) int luaopen_http(lua_State *L) {
     if (!resolve_lua_api()) return 0;
     lua_newtable(L);
@@ -193,5 +284,7 @@ __declspec(dllexport) int luaopen_http(lua_State *L) {
     pL_setfield(L, -2, "request");
     lua_pushcfunction(L, l_async_request);
     pL_setfield(L, -2, "async_request");
+    lua_pushcfunction(L, l_get_context);
+    pL_setfield(L, -2, "get_context");
     return 1;
 }
