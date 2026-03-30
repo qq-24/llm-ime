@@ -44,11 +44,11 @@ engine:
 translator:
     dictionary: luna_pinyin
     prism: luna_pinyin
-    enable_completion: false
-    enable_sentence: false
+    enable_completion: true
+    enable_sentence: true
     enable_user_dict: false
     enable_encoder: false
-    initial_quality: -1
+    initial_quality: 0.5
 
 simplifier:
     option_name: simplification
