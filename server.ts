@@ -243,17 +243,16 @@ if (import.meta.main) {
 		const PIPE_NAME = "\\\\.\\pipe\\lime_ime";
 		const pipeServer = createServer((conn) => {
 			conn.on("error", () => {});
-			let chunks: Uint8Array[] = [];
+			let buf = "";
 			conn.on("data", (chunk: Uint8Array) => {
-				chunks.push(new Uint8Array(chunk));
-			});
-			conn.on("end", async () => {
+				buf += new TextDecoder().decode(new Uint8Array(chunk));
+				// \0 is end-of-request marker
+				const zeroIdx = buf.indexOf("\0");
+				if (zeroIdx === -1) return;
+				const raw = buf.slice(0, zeroIdx);
+				buf = "";
+				(async () => {
 				try {
-					const totalLen = chunks.reduce((s, c) => s + c.length, 0);
-					const buf = new Uint8Array(totalLen);
-					let offset = 0;
-					for (const c of chunks) { buf.set(c, offset); offset += c.length; }
-					const raw = new TextDecoder().decode(buf);
 					const nlIdx = raw.indexOf("\n");
 					if (nlIdx === -1) { conn.destroy(); return; }
 					const header = raw.slice(0, nlIdx);
@@ -281,6 +280,7 @@ if (import.meta.main) {
 				} catch (e) {
 					try { conn.end(`500\n${String(e)}`); } catch {}
 				}
+				})();
 			});
 		});
 		pipeServer.listen(PIPE_NAME, () => {

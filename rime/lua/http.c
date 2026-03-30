@@ -1,20 +1,19 @@
-// http.c — Lua 5.4 C 扩展，用 Windows Named Pipe 与 LIME 服务器通信
-// 不走网络栈，不受代理/VPN/TUN 影响
-//
-// 协议：写入 JSON 请求 → 读取 JSON 响应（以 \n 分隔）
-// 管道名：\\.\pipe\lime_ime
-//
-// 编译: x86_64-w64-mingw32-gcc -shared -O2 -o http.dll http.c
+// http.c — Lua 5.4 C 扩展，用 raw Winsock 发 HTTP 请求
+// 不用 WinHTTP（会被 TUN 代理拦截），直接 TCP socket
+// 编译: x86_64-w64-mingw32-gcc -shared -O2 -o http.dll http.c -lws2_32
 
 #include <windows.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
+#pragma comment(lib, "ws2_32.lib")
+
 typedef struct lua_State lua_State;
 typedef int (*lua_CFunction)(lua_State *L);
 typedef long long lua_Integer;
-
 #define LUA_TTABLE 5
 #define LUA_TSTRING 4
 
@@ -39,167 +38,219 @@ static void (*pL_setfield)(lua_State*, int, const char*);
 #define lua_isstring(L,i)       (pL_type(L,(i))==LUA_TSTRING)
 
 static int api_resolved = 0;
+static int wsa_init = 0;
 
 static int resolve_lua_api(void) {
     if (api_resolved) return 1;
     HMODULE hMod = GetModuleHandleA("rime.dll");
     if (!hMod) hMod = GetModuleHandleA(NULL);
     if (!hMod) return 0;
-
-    pL_tolstring    = (const char*(*)(lua_State*,int,size_t*))  GetProcAddress(hMod, "lua_tolstring");
-    pL_pushstring   = (void(*)(lua_State*,const char*))         GetProcAddress(hMod, "lua_pushstring");
-    pL_pushlstring  = (void(*)(lua_State*,const char*,size_t))  GetProcAddress(hMod, "lua_pushlstring");
-    pL_pushinteger  = (void(*)(lua_State*,lua_Integer))         GetProcAddress(hMod, "lua_pushinteger");
-    pL_pushnil      = (void(*)(lua_State*))                     GetProcAddress(hMod, "lua_pushnil");
-    pL_pushboolean  = (void(*)(lua_State*,int))                 GetProcAddress(hMod, "lua_pushboolean");
-    pL_gettop       = (int(*)(lua_State*))                      GetProcAddress(hMod, "lua_gettop");
-    pL_type         = (int(*)(lua_State*,int))                  GetProcAddress(hMod, "lua_type");
-    pL_next         = (int(*)(lua_State*,int))                  GetProcAddress(hMod, "lua_next");
-    pL_settop       = (void(*)(lua_State*,int))                 GetProcAddress(hMod, "lua_settop");
-    pL_createtable  = (void(*)(lua_State*,int,int))             GetProcAddress(hMod, "lua_createtable");
-    pL_pushcclosure = (void(*)(lua_State*,lua_CFunction,int))   GetProcAddress(hMod, "lua_pushcclosure");
-    pL_setfield     = (void(*)(lua_State*,int,const char*))     GetProcAddress(hMod, "lua_setfield");
-
-    if (!pL_tolstring || !pL_pushstring || !pL_pushlstring || !pL_pushinteger ||
-        !pL_pushnil || !pL_pushboolean || !pL_gettop || !pL_type || !pL_next ||
-        !pL_settop || !pL_createtable || !pL_pushcclosure || !pL_setfield) {
-        return 0;
-    }
-    api_resolved = 1;
+    pL_tolstring=(const char*(*)(lua_State*,int,size_t*))GetProcAddress(hMod,"lua_tolstring");
+    pL_pushstring=(void(*)(lua_State*,const char*))GetProcAddress(hMod,"lua_pushstring");
+    pL_pushlstring=(void(*)(lua_State*,const char*,size_t))GetProcAddress(hMod,"lua_pushlstring");
+    pL_pushinteger=(void(*)(lua_State*,lua_Integer))GetProcAddress(hMod,"lua_pushinteger");
+    pL_pushnil=(void(*)(lua_State*))GetProcAddress(hMod,"lua_pushnil");
+    pL_pushboolean=(void(*)(lua_State*,int))GetProcAddress(hMod,"lua_pushboolean");
+    pL_gettop=(int(*)(lua_State*))GetProcAddress(hMod,"lua_gettop");
+    pL_type=(int(*)(lua_State*,int))GetProcAddress(hMod,"lua_type");
+    pL_next=(int(*)(lua_State*,int))GetProcAddress(hMod,"lua_next");
+    pL_settop=(void(*)(lua_State*,int))GetProcAddress(hMod,"lua_settop");
+    pL_createtable=(void(*)(lua_State*,int,int))GetProcAddress(hMod,"lua_createtable");
+    pL_pushcclosure=(void(*)(lua_State*,lua_CFunction,int))GetProcAddress(hMod,"lua_pushcclosure");
+    pL_setfield=(void(*)(lua_State*,int,const char*))GetProcAddress(hMod,"lua_setfield");
+    if(!pL_tolstring||!pL_pushstring||!pL_pushlstring||!pL_pushinteger||
+       !pL_pushnil||!pL_pushboolean||!pL_gettop||!pL_type||!pL_next||
+       !pL_settop||!pL_createtable||!pL_pushcclosure||!pL_setfield) return 0;
+    api_resolved=1;
     return 1;
 }
 
-#define PIPE_NAME "\\\\.\\pipe\\lime_ime"
+static void ensure_wsa(void) {
+    if (!wsa_init) {
+        WSADATA wsa;
+        WSAStartup(MAKEWORD(2,2), &wsa);
+        wsa_init = 1;
+    }
+}
 
-// 通过命名管道发送请求并接收响应
-static char *pipe_request(const char *data, size_t data_len, size_t *out_len) {
-    HANDLE hPipe = CreateFileA(PIPE_NAME, GENERIC_READ | GENERIC_WRITE,
-        0, NULL, OPEN_EXISTING, 0, NULL);
-    if (hPipe == INVALID_HANDLE_VALUE) return NULL;
+// Raw TCP HTTP request to 127.0.0.1:port
+static int raw_http(int port, const char *method, const char *path,
+                    const char *body, size_t body_len,
+                    const char *headers_str,
+                    int *out_status, char **out_body, size_t *out_body_len) {
+    ensure_wsa();
 
-    // 设置管道为消息模式读取
-    DWORD mode = PIPE_READMODE_BYTE;
-    SetNamedPipeHandleState(hPipe, &mode, NULL, NULL);
+    SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (sock == INVALID_SOCKET) return 0;
 
-    // 写入请求
-    DWORD written;
-    if (!WriteFile(hPipe, data, (DWORD)data_len, &written, NULL)) {
-        CloseHandle(hPipe);
-        return NULL;
+    // 设置超时 10 秒
+    DWORD timeout = 10000;
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (char*)&timeout, sizeof(timeout));
+    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (char*)&timeout, sizeof(timeout));
+
+    struct sockaddr_in addr;
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((u_short)port);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // 127.0.0.1
+
+    if (connect(sock, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
+        closesocket(sock);
+        return 0;
+    }
+
+    // 构建 HTTP 请求
+    char req_header[4096];
+    int hlen = snprintf(req_header, sizeof(req_header),
+        "%s %s HTTP/1.1\r\n"
+        "Host: 127.0.0.1:%d\r\n"
+        "Content-Length: %d\r\n"
+        "%s"
+        "Connection: close\r\n"
+        "\r\n",
+        method, path, port, (int)body_len,
+        headers_str ? headers_str : "");
+
+    send(sock, req_header, hlen, 0);
+    if (body && body_len > 0) {
+        send(sock, body, (int)body_len, 0);
     }
 
     // 读取响应
-    char *buf = NULL;
-    DWORD total = 0, chunk = 0;
-    char tmp[8192];
-    while (ReadFile(hPipe, tmp, sizeof(tmp), &chunk, NULL) && chunk > 0) {
-        buf = (char *)realloc(buf, total + chunk + 1);
-        memcpy(buf + total, tmp, chunk);
-        total += chunk;
+    char *resp = NULL;
+    size_t resp_len = 0;
+    char buf[8192];
+    int n;
+    while ((n = recv(sock, buf, sizeof(buf), 0)) > 0) {
+        resp = (char*)realloc(resp, resp_len + n + 1);
+        memcpy(resp + resp_len, buf, n);
+        resp_len += n;
     }
-    CloseHandle(hPipe);
+    closesocket(sock);
 
-    if (buf) {
-        buf[total] = '\0';
-        if (out_len) *out_len = total;
+    if (!resp) return 0;
+    resp[resp_len] = '\0';
+
+    // 解析 HTTP 响应
+    char *hdr_end = strstr(resp, "\r\n\r\n");
+    if (!hdr_end) { free(resp); return 0; }
+
+    // 状态码
+    if (resp_len > 12 && resp[0]=='H') {
+        *out_status = atoi(resp + 9);
     }
-    return buf;
+
+    char *body_start = hdr_end + 4;
+    size_t blen = resp_len - (body_start - resp);
+    *out_body = (char*)malloc(blen + 1);
+    memcpy(*out_body, body_start, blen);
+    (*out_body)[blen] = '\0';
+    *out_body_len = blen;
+    free(resp);
+    return 1;
+}
+
+// 构建 headers 字符串
+static char *build_headers(lua_State *L, int idx) {
+    if (pL_type(L, idx) != LUA_TTABLE) return NULL;
+    char buf[4096] = {0};
+    int pos = 0;
+    pL_pushnil(L);
+    while (pL_next(L, idx) != 0) {
+        const char *k = lua_tostring(L, -2);
+        const char *v = lua_tostring(L, -1);
+        if (k && v) pos += snprintf(buf+pos, sizeof(buf)-pos, "%s: %s\r\n", k, v);
+        lua_pop(L, 1);
+    }
+    return pos > 0 ? _strdup(buf) : NULL;
 }
 
 // http.request(method, url, body, headers) -> code, body
-// 通过命名管道发送，格式：JSON {"path":"/candidates","method":"POST","body":"...","headers":{}}
 static int l_request(lua_State *L) {
-    if (!resolve_lua_api()) { pL_pushnil(L); pL_pushstring(L, "api not resolved"); return 2; }
-
+    if (!resolve_lua_api()) { pL_pushnil(L); pL_pushstring(L, "api fail"); return 2; }
     const char *method = lua_tostring(L, 1);
     const char *url = lua_tostring(L, 2);
-    if (!method || !url) { pL_pushnil(L); pL_pushstring(L, "args required"); return 2; }
+    if (!method || !url) { pL_pushnil(L); pL_pushstring(L, "args"); return 2; }
 
-    // 从 URL 提取 path
-    const char *path = url;
+    // 解析 port 和 path
+    int port = 5000;
+    const char *path = "/";
     const char *p = strstr(url, "://");
     if (p) {
-        p = strchr(p + 3, '/');
-        if (p) path = p;
+        p += 3;
+        const char *colon = strchr(p, ':');
+        const char *slash = strchr(p, '/');
+        if (colon && (!slash || colon < slash)) {
+            port = atoi(colon + 1);
+        }
+        if (slash) path = slash;
     }
 
-    const char *body = NULL;
-    size_t body_len = 0;
-    if (pL_gettop(L) >= 3 && lua_isstring(L, 3)) {
+    const char *body = NULL; size_t body_len = 0;
+    if (pL_gettop(L) >= 3 && lua_isstring(L, 3))
         body = pL_tolstring(L, 3, &body_len);
-    }
+    char *hdrs = (pL_gettop(L) >= 4) ? build_headers(L, 4) : NULL;
 
-    // 构建请求 JSON（简单拼接，避免依赖 JSON 库）
-    // 格式：METHOD PATH\nBODY
-    size_t req_len = strlen(method) + 1 + strlen(path) + 1 + body_len;
-    char *req = (char *)malloc(req_len + 1);
-    int hdr_len = sprintf(req, "%s %s\n", method, path);
-    if (body && body_len > 0) {
-        memcpy(req + hdr_len, body, body_len);
-    }
-    req_len = hdr_len + (body ? body_len : 0);
-
+    int status = 0;
+    char *resp_body = NULL;
     size_t resp_len = 0;
-    char *resp = pipe_request(req, req_len, &resp_len);
-    free(req);
 
-    if (!resp) {
+    int ok = raw_http(port, method, path, body, body_len, hdrs, &status, &resp_body, &resp_len);
+    free(hdrs);
+
+    if (!ok || status == 0) {
         pL_pushnil(L);
-        pL_pushstring(L, "pipe connect failed");
+        pL_pushstring(L, "connect failed");
+        free(resp_body);
         return 2;
     }
 
-    // 响应格式：STATUS_CODE\nBODY
-    char *nl = strchr(resp, '\n');
-    if (nl) {
-        *nl = '\0';
-        int code = atoi(resp);
-        char *rbody = nl + 1;
-        size_t rbody_len = resp_len - (rbody - resp);
-        pL_pushinteger(L, code);
-        pL_pushlstring(L, rbody, rbody_len);
+    pL_pushinteger(L, status);
+    if (resp_body) {
+        pL_pushlstring(L, resp_body, resp_len);
+        free(resp_body);
     } else {
-        pL_pushnil(L);
-        pL_pushlstring(L, resp, resp_len);
+        pL_pushstring(L, "");
     }
-    free(resp);
     return 2;
 }
 
-// http.async_request — fire and forget via pipe
+// http.async_request — fire and forget
+typedef struct { int port; char *method; char *path; char *body; size_t body_len; char *hdrs; } AsyncReq;
+static DWORD WINAPI async_thread(LPVOID param) {
+    AsyncReq *r = (AsyncReq*)param;
+    int status; char *resp; size_t rlen;
+    raw_http(r->port, r->method, r->path, r->body, r->body_len, r->hdrs, &status, &resp, &rlen);
+    free(resp); free(r->method); free(r->path); free(r->body); free(r->hdrs); free(r);
+    return 0;
+}
+
 static int l_async_request(lua_State *L) {
     if (!resolve_lua_api()) { pL_pushboolean(L, 0); return 1; }
-
     const char *method = lua_tostring(L, 1);
     const char *url = lua_tostring(L, 2);
     if (!method || !url) { pL_pushboolean(L, 0); return 1; }
 
-    const char *path = url;
+    int port = 5000;
+    const char *path = "/";
     const char *p = strstr(url, "://");
-    if (p) { p = strchr(p + 3, '/'); if (p) path = p; }
+    if (p) { p+=3; const char *c=strchr(p,':'); const char *s=strchr(p,'/');
+        if(c&&(!s||c<s)) port=atoi(c+1); if(s) path=s; }
 
-    const char *body = NULL;
-    size_t body_len = 0;
-    if (pL_gettop(L) >= 3 && lua_isstring(L, 3)) {
+    const char *body = NULL; size_t body_len = 0;
+    if (pL_gettop(L) >= 3 && lua_isstring(L, 3))
         body = pL_tolstring(L, 3, &body_len);
-    }
+    char *hdrs = (pL_gettop(L) >= 4) ? build_headers(L, 4) : NULL;
 
-    size_t req_len = strlen(method) + 1 + strlen(path) + 1 + body_len;
-    char *req = (char *)malloc(req_len + 1);
-    int hdr_len = sprintf(req, "%s %s\n", method, path);
-    if (body && body_len > 0) memcpy(req + hdr_len, body, body_len);
-    req_len = hdr_len + (body ? body_len : 0);
+    AsyncReq *r = (AsyncReq*)calloc(1, sizeof(AsyncReq));
+    r->port = port;
+    r->method = _strdup(method);
+    r->path = _strdup(path);
+    if (body) { r->body = (char*)malloc(body_len+1); memcpy(r->body,body,body_len); r->body[body_len]=0; r->body_len=body_len; }
+    r->hdrs = hdrs;
 
-    // 尝试连接管道，写入后立即关闭（不等响应）
-    HANDLE hPipe = CreateFileA(PIPE_NAME, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
-    if (hPipe != INVALID_HANDLE_VALUE) {
-        DWORD written;
-        WriteFile(hPipe, req, (DWORD)req_len, &written, NULL);
-        CloseHandle(hPipe);
-    }
-    free(req);
-
-    pL_pushboolean(L, 1);
+    HANDLE h = CreateThread(NULL, 0, async_thread, r, 0, NULL);
+    if (h) CloseHandle(h);
+    pL_pushboolean(L, h ? 1 : 0);
     return 1;
 }
 
