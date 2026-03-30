@@ -13,12 +13,17 @@ local base_url = "http://127.0.0.1:5000"
 local translator = {}
 local context_initialized = false
 
+-- 缓存上次 LLM 结果
+local cached_input = ""
+local cached_candidates = nil
+
 function translator.init(env)
   context_initialized = false
+  cached_input = ""
+  cached_candidates = nil
   env.notifier = env.engine.context.commit_notifier:connect(function(ctx)
     local commit = ctx.commit_history:back()
     if commit then
-      -- 同步 commit，确保上下文在下次 candidates 前更新
       fetch_text(base_url .. "/commit", {
         headers = headers,
         method = "POST",
@@ -35,6 +40,8 @@ end
 function translator.fini(env)
   env.notifier:disconnect()
   context_initialized = false
+  cached_input = ""
+  cached_candidates = nil
   collectgarbage()
 end
 
@@ -44,7 +51,6 @@ function translator.func(input, seg, env)
   if preedit ~= '' then
     local had_select_text = string.sub(preedit, 0, string.len(preedit) - (seg._end - seg.start))
     if had_select_text ~= '' then
-      -- 中间 commit 可以异步（不影响最终上屏的 commit）
       fetch_text(base_url .. "/commit", {
         headers = headers,
         method = "POST",
@@ -78,6 +84,29 @@ function translator.func(input, seg, env)
     end
   end
 
+  -- 如果缓存命中，直接用缓存结果
+  if cached_candidates and cached_input == input then
+    for i, v in ipairs(cached_candidates) do
+      local word = string.gsub(v['word'], "'", " ")
+      local cand_end = seg.start + v['consumedkeys']
+      if cand_end > seg._end then cand_end = seg._end end
+      local c = Candidate("", seg.start, cand_end, word, "\xe2\x9a\xa1")
+      c.quality = 2
+      c.preedit = v["preedit"]
+      yield(c)
+    end
+    return
+  end
+
+  -- 发异步请求（后台获取 LLM 结果）
+  fetch_text(base_url .. "/candidates", {
+    headers = headers,
+    method = "POST",
+    source = json.encode({ keys = input }),
+    async = true
+  })
+
+  -- 同时发同步请求获取结果（但设短超时）
   local code, reply = fetch_text(base_url .. "/candidates", {
     headers = headers,
     method = "POST",
@@ -86,11 +115,13 @@ function translator.func(input, seg, env)
 
   local ok2, j = pcall(json.decode, reply)
   if code == 200 and ok2 and j and j.candidates then
+    cached_input = input
+    cached_candidates = j.candidates
     for i, v in ipairs(j.candidates) do
       local word = string.gsub(v['word'], "'", " ")
       local cand_end = seg.start + v['consumedkeys']
       if cand_end > seg._end then cand_end = seg._end end
-      local c = Candidate("", seg.start, cand_end, word, "⚡")
+      local c = Candidate("", seg.start, cand_end, word, "\xe2\x9a\xa1")
       c.quality = 2
       c.preedit = v["preedit"]
       yield(c)

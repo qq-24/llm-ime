@@ -262,12 +262,6 @@ if (import.meta.main) {
 					if (reqPath === "/candidates" && method === "POST") {
 						const requestId = ++latestRequestId;
 						const { keys = "" } = JSON.parse(body);
-						// debounce: 等 150ms，如果有新请求就跳过
-						await new Promise(r => setTimeout(r, 150));
-						if (requestId !== latestRequestId) {
-							conn.end('200\n{"candidates":[]}');
-							return;
-						}
 						console.log(keys);
 						const pinyinInput = config.key2ZiInd(keys);
 						const result = await single_ci(pinyinInput, () => requestId !== latestRequestId);
