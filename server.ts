@@ -220,7 +220,7 @@ if (import.meta.main) {
 	let key: string | undefined;
 
 	try {
-		const __dirname = new URL(".", import.meta.url).pathname.replace(/^\/([A-Z]:)/, "$1");
+		const __dirname = new URL(".", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 		const certPath = __dirname + "cert.pem";
 		const keyPath = __dirname + "key.pem";
 		cert = Deno.readTextFileSync(certPath);
