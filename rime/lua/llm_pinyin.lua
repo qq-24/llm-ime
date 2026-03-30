@@ -22,6 +22,7 @@ function translator.init(env)
   env.notifier = env.engine.context.commit_notifier:connect(function(ctx)
     local commit = ctx.commit_history:back()
     if commit then
+      -- P2: async commit, no blocking on key-up
       fetch_text(base_url .. "/commit", {
         headers = headers,
         method = "POST",
@@ -29,7 +30,8 @@ function translator.init(env)
           text = commit.text,
           update = true,
           new = true
-        })
+        }),
+        async = true
       })
     end
   end)
@@ -44,24 +46,9 @@ function translator.fini(env)
 end
 
 function translator.func(input, seg, env)
-  local ctx = env.engine.context
-  local preedit = ctx:get_preedit().text
-  if preedit ~= '' then
-    local had_select_text = string.sub(preedit, 0, string.len(preedit) - (seg._end - seg.start))
-    if had_select_text ~= '' then
-      fetch_text(base_url .. "/commit", {
-        headers = headers,
-        method = "POST",
-        source = json.encode({
-          text = had_select_text,
-          update = true,
-          new = false
-        }),
-        async = true
-      })
-    end
-  end
+  -- P2: removed had_select_text commit (commit_notifier already handles it)
 
+  -- first keystroke: read surrounding text
   if not context_initialized then
     local http = package.loaded["http"]
     if http and http.get_context then
@@ -75,13 +62,14 @@ function translator.func(input, seg, env)
             text = surrounding,
             update = true,
             new = true
-          })
+          }),
+          async = true
         })
       end
     end
   end
 
-  -- 缓存命中
+  -- cache hit
   if cached_candidates and cached_input == input then
     for i, v in ipairs(cached_candidates) do
       local word = string.gsub(v['word'], "'", " ")

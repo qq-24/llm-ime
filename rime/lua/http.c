@@ -87,12 +87,12 @@ static int l_request(lua_State *L) {
     // 连接管道（重试 3 次）
     HANDLE hPipe = INVALID_HANDLE_VALUE;
     for (int retry = 0; retry < 3; retry++) {
-        if (WaitNamedPipeA(PIPE_NAME, 3000)) {
+        if (WaitNamedPipeA(PIPE_NAME, 500)) {
             hPipe = CreateFileA(PIPE_NAME, GENERIC_READ | GENERIC_WRITE,
                 0, NULL, OPEN_EXISTING, 0, NULL);
             if (hPipe != INVALID_HANDLE_VALUE) break;
         }
-        Sleep(50);
+        Sleep(10);
     }
     if (hPipe == INVALID_HANDLE_VALUE) {
         free(req);
