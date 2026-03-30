@@ -7,74 +7,86 @@ inclusion: always
 ## 项目结构
 
 - `main.ts` — 核心引擎（LIME 类），LLM 模型加载、拼音匹配、候选生成、长句补全
-- `server.ts` — Hono HTTP/HTTPS 服务器，API 路由（/candidates, /commit 等），词库持久化，请求取消机制
+- `server.ts` — Hono HTTP 服务器 + Named Pipe 服务器，API 路由，词库持久化，请求取消
 - `config.ts` — 默认配置（模型路径、拼音方案、模糊音）
-- `user_config.ts` — 用户自定义配置（.gitignore 中，当前用 Qwen3.5-0.8B-UD-Q4_K_XL.gguf）
+- `user_config.ts` — 用户自定义配置（.gitignore 中，当前用 Qwen3.5-2B-UD-Q4_K_XL.gguf，模糊音关闭）
 - `key.ts` — 密钥生成和验证（SHA-256 哈希存储）
-- `gen_cert.ts` — 自签名 TLS 证书生成（openssl / PowerShell）
-- `setup.bat` — 一键部署脚本（依赖安装、密钥生成、Rime 配置、开机自启）
-- `start.bat` — 一键启动脚本（最小化窗口运行服务器）
-- `rime/` — Rime 输入法配置（llm.schema.yaml + lua 脚本 + http.dll C 扩展）
-- `interface/` — Web 前端（Vite + dkh-ui，demo/统计/上下文页面）
+- `start.bat` — 启动脚本（杀旧进程、自动重启、纯英文避免编码问题）
+- `setup.bat` — 一键部署脚本
+- `rime/` — Rime 输入法集成
+  - `llm.schema.yaml` — Rime schema（script_translator + lua_translator + simplifier）
+  - `lua/http.c` — Lua C 扩展 DLL 源码（Named Pipe 客户端 + UI Automation 上下文读取）
+  - `lua/http.dll` — 编译产物
+  - `lua/llm_pinyin.lua` — Rime lua translator（候选词请求、commit 上下文、⚡标记）
+  - `lua/fetch_text.lua` — HTTP 请求封装（同步/异步）
+  - `lua/json.lua` — 第三方 JSON 库
+- `interface/` — Web 前端
 - `key_map/` — 拼音映射（全拼、双拼、模糊音）
-- `utils/` — 工具函数（Ollama 模型加载、拼音匹配）
 
 ## 设计决策
 
-- GPU 加速：默认 Vulkan（AMD Radeon 780M 核显）
-- 通信安全：支持 HTTPS 自签名证书（cert.pem/key.pem），当前用 HTTP（证书未配置）
-- Rime 集成：http.dll（Lua C 扩展）用 WinHTTP API 在进程内发 HTTP 请求，零弹窗。运行时通过 GetProcAddress 获取 rime.dll 中的 lua 函数指针，不链接 rime.dll 避免 ABI 崩溃。commit 请求异步 fire-and-forget，candidates 请求同步。
-- Rime schema：需要 script_translator + dictionary: luna_pinyin 让 abc_segmentor 正常产生 segment，lua_translator 才会被调用。simplifier filter 繁转简。
-- 候选词限制：server.ts 限制返回最多 9 个候选词，避免 Rime lua 端解析巨大 JSON 卡死
-- 词库持久化：commit 时自动追加新词到 preload_word.txt，先占位 Set 防竞态，写文件成功后才加入内存
-- 请求取消：latestRequestId 递增计数器 + isCancelled 回调，single_ci 中 4 个检查点（acquire 后、filterByPinyin 后、IIFE 后、长句循环内）
-- 打包方式：bat 脚本部署，不用 deno compile（node-llama-cpp 有 native addon 不兼容）
+- GPU 加速：Vulkan（AMD Radeon 780M 核显），已验证工作
+- 通信方式：Named Pipe `\\.\pipe\lime_ime`（不走网络栈，不受 Clash TUN/代理/VPN 影响）。HTTP 服务器保留用于 Web 前端。Rime lua 端通过 http.dll 的 Named Pipe 客户端与服务器通信。
+- http.dll：运行时 GetProcAddress 获取 rime.dll 的 lua 函数指针，不链接 rime.dll 避免 ABI 崩溃。Named Pipe 客户端带 3 次重试。后台线程 UI Automation 读取输入框上下文。
+- Rime schema：script_translator + dictionary: luna_pinyin 让 abc_segmentor 产生 segment（必须有）。luna_pinyin 作为兜底词典（initial_quality: -1）。simplifier 繁转简。LLM 候选带 ⚡ 标记区分。
+- commit 机制：commit_notifier 同步发送（确保上下文在下次 candidates 前更新）。服务器端 commit 只入队列不推理，推理在 single_ci 开始时处理 pending 队列。中间 commit 只 feed 上下文（evaluate），最后一个才生成概率（controlledEvaluate），提速 5-6 倍。
+- 候选词限制：server.ts 限制返回最多 9 个
+- 长句补全：最多 8 个 token，无匹配时 break 避免空转
+- 请求取消：latestRequestId + isCancelled 回调
+- 模糊音：user_config.ts 显式关闭（fuzzy: { initial: {}, final: {} }）
 
 ## 不要动的代码
 
-- `main.ts` 中 Lock 类和 modelEvalLock 的使用方式 — commit 加锁，single_ci 只 acquire
-- `rime/lua/json.lua` — 第三方 JSON 库，不要修改
-- `rime/lua/http.c` 中的 GetProcAddress 方式 — 这是唯一不崩溃的方式，不要改回 __declspec(dllimport) 链接 rime.dll
-- `rime/llm.schema.yaml` 中必须有 script_translator + dictionary: luna_pinyin — 没有它 abc_segmentor 不产生 segment，lua_translator 不会被调用
+- `rime/lua/http.c` 中的 GetProcAddress 方式 — 唯一不崩溃的方式
+- `rime/lua/json.lua` — 第三方 JSON 库
+- `rime/llm.schema.yaml` 中必须有 script_translator + dictionary: luna_pinyin
+- `main.ts` 中 Lock 类 — commit 用 lock()，single_ci 用 acquire()
+- `main.ts` 中 pending commit 的处理顺序 — 不能跳过，不能被 isCancelled 取消
 
 ## 工作流偏好
 
 - 项目在 Windows 文件系统（D 盘），用 Windows 侧的 deno 运行
 - Deno 路径：C:\Users\mingh\.deno\bin\deno.exe
-- npm registry：npmmirror（deno.lock 锁定），网络不稳定时多重试几次
-- Rime 配置目录：C:\Users\mingh\AppData\Roaming\Rime\（lua/ 子目录放 lua 脚本和 http.dll）
+- Rime 配置目录：C:\Users\mingh\AppData\Roaming\Rime\
 - Rime 安装目录：C:\Program Files\Rime\weasel-0.17.0\
-- 部署命令：WeaselDeployer.exe /deploy（部署后需重启 WeaselServer.exe 才能重新加载 lua）
-- http.dll 编译：WSL 中用 x86_64-w64-mingw32-gcc -shared -O2 -o http.dll http.c -lwinhttp
-- 每次代码改动后 git commit
+- 部署后需重启 WeaselServer.exe 才能重新加载 lua
+- http.dll 编译：`x86_64-w64-mingw32-gcc -shared -O2 -o http.dll http.c -lole32 -loleaut32 -luuid`
+- start.bat 纯英文（避免 GBK 编码问题）
+- 用户有 Clash TUN 模式，所有 TCP 流量被拦截，必须用 Named Pipe 通信
+
+## 已知限制
+
+- Qwen3.5-2B 模型对口语/网络用语识别不够好（如"真服了"→"振幅了"）
+- 单字母缩写输入（如 x→行）依赖上下文，准确率有限
+- 快速连续输入时 pending commit 处理需要时间，首次候选可能延迟
+- UI Automation 上下文读取不是所有应用都支持
 
 ## 开发日志
 
 ### 2026-03-30 10:00 初始配置
-- 安装 Deno 2.7.9、项目依赖（195 packages）
-- 启用 Vulkan GPU 加速
-- 添加 HTTPS 自签名证书支持（server.ts + gen_cert.ts + rime lua 端）
-- 生成 TLS 证书（WSL openssl）
-- 构建前端 interface
+- 安装 Deno 2.7.9、项目依赖、Vulkan GPU 加速、HTTPS 支持、前端构建
 
-### 2026-03-30 10:50 lime-usability spec 执行
-- Task 1: 词库持久化 — commit 时自动保存新词到 preload_word.txt
-- Task 2: 请求取消机制 — latestRequestId + isCancelled 回调
-- Task 3: 模型切换到 Qwen3.5-2B-UD-Q4_K_XL.gguf
-- Task 4: setup.bat 一键部署脚本
-- Task 5: start.bat 一键启动脚本
+### 2026-03-30 10:50 lime-usability spec
+- 词库持久化、请求取消、模型切换、setup.bat、start.bat
 
-### 2026-03-30 11:00 Rime 集成调试
-- 问题：io.popen/os.execute 在 Windows 上弹 cmd 黑窗口，且同步阻塞卡死输入
-- 尝试失败：PowerShell（冷启动慢）、VBS 包装器（os.execute 仍弹窗）、silent_http.exe GUI subsystem（io.popen 引号解析失败）
-- 尝试失败：http.dll 用 __declspec(dllimport) 链接 rime.dll → ABI 不兼容导致 WeaselServer.exe 崩溃
-- 最终方案：http.dll 用 GetProcAddress 运行时获取 lua 函数指针，不链接 rime.dll，零弹窗
-- 问题：删除 translator/dictionary 配置后 abc_segmentor 不产生 segment → translator.func 不被调用
-- 修复：加回 script_translator + dictionary: luna_pinyin
-- 问题：服务器返回几百个候选词（58KB-86KB JSON）导致 lua 解析卡死
-- 修复：server.ts 限制返回最多 9 个候选词
+### 2026-03-30 11:00 Rime 集成
+- 失败方案：io.popen 弹窗、PowerShell 慢、VBS 弹窗、silent_http.exe 引号问题、dllimport ABI 崩溃
+- 成功方案：GetProcAddress 动态获取 lua 符号
+- 修复：abc_segmentor 需要 dictionary、候选词数量限制、simplifier 繁转简
 
-### 2026-03-30 12:50 繁体和稳定性修复
-- 加 simplifier + uniquifier filter 解决繁体输出
-- HTTP 连接超时从 30s 改为 3s，服务器崩溃时不会长时间卡死
-- 模型切换到 Qwen3.5-0.8B（推理更快）
+### 2026-03-30 14:00 通信层重构
+- WinHTTP 被 Clash TUN 拦截（2 秒超时 + 失败）
+- Named Pipe 方案：不走网络栈，完全免疫代理/VPN/TUN
+- 修复 EPIPE 崩溃、管道协议（\0 结束标记）、连接重试
+
+### 2026-03-30 15:00 性能优化
+- commit 改为队列模式：不阻塞 candidates 请求
+- pending commit 合并优化：中间只 feed 上下文，最后一个才生成概率（1046ms→179ms）
+- commit_notifier 同步确保上下文顺序
+- start.bat 自动重启 + 杀旧进程
+
+### 2026-03-30 18:00 智能度优化
+- 模型换回 Qwen3.5-2B（0.8B 太蠢）
+- 修复模糊音默认开启问题（c→che）
+- UI Automation 后台线程读取输入框上下文
+- LLM 候选 ⚡ 标记区分词典兜底
