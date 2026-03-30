@@ -391,6 +391,7 @@ export class LIME {
 					this.last_result?.set(i, 0);
 				}
 			} else {
+				if (isCancelled?.()) { this.pendingCommitTokens.unshift(pc); break; }
 				await this.sequence.evaluate([...pc.pre, pc.last]);
 			}
 			this.lastCommitOffset = this.sequence.contextTokens.length;
@@ -596,7 +597,7 @@ export class LIME {
 					token: [token_id],
 					matchPY: token_pinyin,
 					py: pinyin_input.slice(0, token_pinyin.length),
-					nextResult: await addToken(token_id),
+					nextResult: isCancelled?.() ? new Map() : await addToken(token_id),
 				});
 
 			const l = rmpyx.length;
@@ -622,7 +623,7 @@ export class LIME {
 								tklppy.length,
 								tklppy.length + tp.py.length,
 							),
-							nextResult: await addToken(first[0]),
+							nextResult: isCancelled?.() ? new Map() : await addToken(first[0]),
 						});
 						if (rmpyx.length === 0) {
 							break;
