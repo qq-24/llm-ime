@@ -12,8 +12,7 @@ local base_url = "http://127.0.0.1:5000"
 
 local translator = {}
 local context_initialized = false
-
--- 缓存上次 LLM 结果
+local last_call_time = 0
 local cached_input = ""
 local cached_candidates = nil
 
@@ -21,6 +20,7 @@ function translator.init(env)
   context_initialized = false
   cached_input = ""
   cached_candidates = nil
+  last_call_time = 0
   env.notifier = env.engine.context.commit_notifier:connect(function(ctx)
     local commit = ctx.commit_history:back()
     if commit then
@@ -46,6 +46,10 @@ function translator.fini(env)
 end
 
 function translator.func(input, seg, env)
+  local now = os.clock()
+  local dt = (now - last_call_time) * 1000 -- ms
+  last_call_time = now
+
   local ctx = env.engine.context
   local preedit = ctx:get_preedit().text
   if preedit ~= '' then
@@ -84,7 +88,12 @@ function translator.func(input, seg, env)
     end
   end
 
-  -- 如果缓存命中，直接用缓存结果
+  -- 快速输入时（< 300ms 间隔）跳过 LLM，让 luna_pinyin 词典兜底
+  if dt < 300 and dt > 0 then
+    return
+  end
+
+  -- 缓存命中
   if cached_candidates and cached_input == input then
     for i, v in ipairs(cached_candidates) do
       local word = string.gsub(v['word'], "'", " ")
@@ -98,15 +107,7 @@ function translator.func(input, seg, env)
     return
   end
 
-  -- 发异步请求（后台获取 LLM 结果）
-  fetch_text(base_url .. "/candidates", {
-    headers = headers,
-    method = "POST",
-    source = json.encode({ keys = input }),
-    async = true
-  })
-
-  -- 同时发同步请求获取结果（但设短超时）
+  -- 同步请求 LLM
   local code, reply = fetch_text(base_url .. "/candidates", {
     headers = headers,
     method = "POST",
