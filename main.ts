@@ -61,7 +61,7 @@ export async function loadModel(op?: {
 		path.join(__dirname, "../Qwen3-0.6B-GGUF/Qwen3-0.6B-IQ4_XS.gguf");
 
 	const llama = await getLlama({
-		gpu: false,
+		gpu: "vulkan",
 	});
 
 	console.log("加载模型", modelPath);
