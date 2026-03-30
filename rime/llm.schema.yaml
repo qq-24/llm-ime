@@ -34,20 +34,22 @@ engine:
         - punct_segmentor
         - fallback_segmentor
     translators:
+        - script_translator
         - lua_translator@*llm_pinyin*translator
         - punct_translator
 
 translator:
-    dictionary: ""
-    prism: ""
+    dictionary: luna_pinyin
+    prism: luna_pinyin
     enable_completion: false
     enable_sentence: false
     enable_user_dict: false
     enable_encoder: false
+    initial_quality: -1
 
 speller:
-    alphabet: zyxwvutsrqponmlkjihgfedcba`
-    initials: "abcdefghijklmnopqrstuvwxyz;"
+    alphabet: zyxwvutsrqponmlkjihgfedcba
+    initials: "abcdefghijklmnopqrstuvwxyz"
     delimiter: " '"
     max_code_length: 0
 
@@ -63,5 +65,5 @@ recognizer:
         punct: "^/([0-9]0?)$"
 
 menu:
-    page_size: 5
+    page_size: 9
     horizontal: true

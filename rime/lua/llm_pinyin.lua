@@ -1,7 +1,7 @@
 local json = require("json")
 local fetch_text = require("fetch_text")
 
-local key = "你的密钥"
+local key = "GG5MREnciQt17G2GwKxK8LldZIRkSVkDayO8maQbQPY"
 
 local headers = {
   Authorization = 'Bearer ' .. key,
@@ -12,9 +12,7 @@ local base_url = "http://127.0.0.1:5000"
 
 local translator = {}
 
----@param env Env
 function translator.init(env)
-  env.memory = Memory(env.engine, env.engine.schema)
   env.notifier = env.engine.context.commit_notifier:connect(function(ctx)
     local commit = ctx.commit_history:back()
     if commit then
@@ -25,7 +23,8 @@ function translator.init(env)
           text = commit.text,
           update = true,
           new = true
-        })
+        }),
+        async = true
       })
     end
   end)
@@ -33,14 +32,9 @@ end
 
 function translator.fini(env)
   env.notifier:disconnect()
-  env.memory:disconnect()
-  env.memory = nil
   collectgarbage()
 end
 
----@param input string
----@param seg Segment
----@param env Env
 function translator.func(input, seg, env)
   local ctx = env.engine.context
   local preedit = ctx:get_preedit().text
@@ -54,24 +48,25 @@ function translator.func(input, seg, env)
           text = had_select_text,
           update = true,
           new = false
-        })
+        }),
+        async = true
       })
     end
   end
 
-  local qp = input
   local code, reply = fetch_text(base_url .. "/candidates", {
     headers = headers,
     method = "POST",
-    source = json.encode({
-      keys = qp
-    })
+    source = json.encode({ keys = input })
   })
-  local _, j = pcall(json.decode, reply)
-  if code == 200 and _ then
+
+  local ok2, j = pcall(json.decode, reply)
+  if code == 200 and ok2 and j and j.candidates then
     for i, v in ipairs(j.candidates) do
       local word = string.gsub(v['word'], "'", " ")
-      local c = Candidate("normal", seg.start, seg.start + v['consumedkeys'], word, "")
+      local cand_end = seg.start + v['consumedkeys']
+      if cand_end > seg._end then cand_end = seg._end end
+      local c = Candidate("", seg.start, cand_end, word, "")
       c.quality = 2
       c.preedit = v["preedit"]
       yield(c)

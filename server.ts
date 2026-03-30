@@ -116,7 +116,13 @@ api.post("/candidates", async (c) => {
 			candidates: result.candidates.map((c) => c.word),
 		};
 
-	return c.json(result);
+	// 限制返回候选词数量，避免 Rime lua 端解析巨大 JSON 卡死
+	const maxCandidates = 9;
+	const trimmed = {
+		...result,
+		candidates: result.candidates.slice(0, maxCandidates),
+	};
+	return c.json(trimmed);
 });
 
 api.post("/commit", async (c) => {
