@@ -379,7 +379,7 @@ export class LIME {
 		return true;
 	};
 
-	single_ci = async (pinyin_input: ZiIndL): Promise<Result> => {
+	single_ci = async (pinyin_input: ZiIndL, isCancelled?: () => boolean): Promise<Result> => {
 		if (pinyin_input.length === 0 || pinyin_input[0].length === 0) {
 			return { candidates: [] };
 		}
@@ -391,7 +391,7 @@ export class LIME {
 		const c: Candidate[] = [];
 
 		await this.modelEvalLock.acquire();
-		await this.fastTryOmitContext(pinyin_input.length);
+		if (isCancelled?.()) return { candidates: [] };		await this.fastTryOmitContext(pinyin_input.length);
 
 		const filterByPinyin = (
 			pinyin_input: ZiIndL,
@@ -464,6 +464,7 @@ export class LIME {
 		};
 		const new_last_result = filterByPinyin(pinyin_input, this.last_result);
 
+		if (isCancelled?.()) return { candidates: [] };
 		// 首个候选补全为长句
 		await (async () => {
 			const token_id = new_last_result.keys().next().value;
@@ -600,7 +601,7 @@ export class LIME {
 			await this.fastTryOmitContext(l);
 
 			for (let _i = 0; _i < Math.min(l, 4); _i++) {
-				const next = this.longSentenceCache.at(-1)?.nextResult;
+				if (isCancelled?.()) return { candidates: [] };				const next = this.longSentenceCache.at(-1)?.nextResult;
 				if (!next) {
 					console.log("no next");
 					break;

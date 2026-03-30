@@ -72,6 +72,7 @@ try {
 	//
 }
 
+let latestRequestId = 0;
 const app = new Hono();
 const api = new Hono();
 api.use(
@@ -86,6 +87,7 @@ api.use(
 api.use("*", logger());
 
 api.post("/candidates", async (c) => {
+	const requestId = ++latestRequestId;
 	const body = await c.req.json<{ keys?: string }>();
 	const keys = body.keys || "";
 
@@ -104,7 +106,7 @@ api.post("/candidates", async (c) => {
 	}
 
 	const pinyinInput = config.key2ZiInd(keys);
-	const result = await single_ci(pinyinInput);
+	const result = await single_ci(pinyinInput, () => requestId !== latestRequestId);
 
 	if (result.candidates.length <= 1) {
 		inputLog.lastZiTime = null;
