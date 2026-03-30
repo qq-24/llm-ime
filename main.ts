@@ -326,7 +326,14 @@ export class LIME {
 		if (ts.some((i) => !this.token_pinyin_map.has(i))) return false;
 		// 外部自己去重
 
-		// todo 根据模型值来看，有些词模型可以很轻松预测出来，不需要加入用户词库
+		// 模型已能高概率预测的词不需要加入用户词库
+		if (this.last_result) {
+			let jointProb = 1;
+			for (const t of ts) {
+				jointProb *= this.last_result.get(t) ?? 0;
+			}
+			if (jointProb > 0.1) return false;
+		}
 		return true;
 	};
 
@@ -352,7 +359,7 @@ export class LIME {
 		}
 
 		if (this.last_result) {
-			this.last_result.set(token_id, 0);
+			this.last_result.set(token_id, 0.01);
 		}
 
 		return true;
@@ -387,13 +394,15 @@ export class LIME {
 				]);
 				this.last_result = res.at(-1)?.next.probabilities;
 				for (const i of this.userTokens.keys()) {
-					this.last_result?.set(i, 0);
+					this.last_result?.set(i, 0.01);
 				}
 			} else {
 				await this.sequence.evaluate([...pc.pre, pc.last]);
 			}
 			this.lastCommitOffset = this.sequence.contextTokens.length;
-		}		await this.fastTryOmitContext(pinyin_input.length);
+		}
+
+		await this.fastTryOmitContext(pinyin_input.length);
 
 		const filterByPinyin = (
 			pinyin_input: ZiIndL,
@@ -426,7 +435,7 @@ export class LIME {
 				new_last_result.set(token_id, {
 					py: token_pinyin,
 					prob: token_prob,
-					token: this.detoken([token_id]),
+					token: token,
 				});
 				scoreSum += token_prob;
 			}
@@ -586,24 +595,27 @@ export class LIME {
 							],
 						])
 					).at(-1)?.next.probabilities || new Map<ExToken, number>(); // todo
-				for (const ntk of this.userTokens.keys()) r.set(ntk, 0);
+				for (const ntk of this.userTokens.keys()) r.set(ntk, 0.01);
 				return r;
 			};
 
-			if (this.longSentenceCache.length === 0)
+			if (this.longSentenceCache.length === 0) {
+				if (isCancelled?.()) return { candidates: [] };
 				select({
 					token: [token_id],
 					matchPY: token_pinyin,
 					py: pinyin_input.slice(0, token_pinyin.length),
-					nextResult: isCancelled?.() ? new Map() : await addToken(token_id),
+					nextResult: await addToken(token_id),
 				});
+			}
 
 			const l = rmpyx.length;
 
 			await this.fastTryOmitContext(l);
 
 			for (let _i = 0; _i < Math.min(l, 8); _i++) {
-				if (isCancelled?.()) return { candidates: [] };				const next = this.longSentenceCache.at(-1)?.nextResult;
+				if (isCancelled?.()) return { candidates: [] };
+				const next = this.longSentenceCache.at(-1)?.nextResult;
 				if (!next) {
 					console.log("no next");
 					break;
@@ -614,6 +626,7 @@ export class LIME {
 					if (first) {
 						prob *= first[1].prob;
 						const tp = first[1];
+						if (isCancelled?.()) return { candidates: [] };
 						select({
 							token: [first[0]],
 							matchPY: tp.py,
@@ -621,7 +634,7 @@ export class LIME {
 								tklppy.length,
 								tklppy.length + tp.py.length,
 							),
-							nextResult: isCancelled?.() ? new Map() : await addToken(first[0]),
+							nextResult: await addToken(first[0]),
 						});
 						if (rmpyx.length === 0) {
 							break;
@@ -681,7 +694,7 @@ export class LIME {
 			}
 		}
 
-		c.sort((a, b) => b.pinyin.length - a.pinyin.length);
+		c.sort((a, b) => b.pinyin.length - a.pinyin.length || b.score - a.score);
 
 		this.omitContext.reset();
 
