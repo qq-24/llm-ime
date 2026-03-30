@@ -113,7 +113,9 @@ static int l_request(lua_State *L) {
     DWORD total = 0, chunk = 0;
     char tmp[8192];
     while (ReadFile(hPipe, tmp, sizeof(tmp), &chunk, NULL) && chunk > 0) {
-        resp = (char*)realloc(resp, total + chunk + 1);
+        char *new_resp = (char*)realloc(resp, total + chunk + 1);
+        if (!new_resp) { free(resp); pL_pushnil(L); pL_pushstring(L, "out of memory"); CloseHandle(hPipe); return 2; }
+        resp = new_resp;
         memcpy(resp + total, tmp, chunk);
         total += chunk;
     }
@@ -177,10 +179,11 @@ static int l_async_request(lua_State *L) {
     char *req = (char*)malloc(hdr_len + body_len + 1);
     int written = sprintf(req, "%s %s\n", method, path);
     if (body && body_len > 0) memcpy(req + written, body, body_len);
+    req[written + body_len] = '\0';
 
     AsyncData *d = (AsyncData*)malloc(sizeof(AsyncData));
     d->data = req;
-    d->len = (DWORD)(written + body_len);
+    d->len = (DWORD)(written + body_len + 1);
 
     HANDLE h = CreateThread(NULL, 0, async_thread, d, 0, NULL);
     if (h) CloseHandle(h); else { free(req); free(d); }
