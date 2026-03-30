@@ -237,4 +237,56 @@ if (import.meta.main) {
 		console.log(`HTTP 服务器已启动: http://127.0.0.1:${port}`);
 		console.log("提示：运行 deno run -A gen_cert.ts 生成证书后可启用 HTTPS");
 	}
+
+	// Named Pipe 服务器（不走网络栈，不受代理/VPN/TUN 影响）
+	import("node:net").then(({ createServer }) => {
+		const PIPE_NAME = "\\\\.\\pipe\\lime_ime";
+		const pipeServer = createServer((conn) => {
+			let chunks: Uint8Array[] = [];
+			conn.on("data", (chunk: Uint8Array) => {
+				chunks.push(new Uint8Array(chunk));
+			});
+			conn.on("end", async () => {
+				try {
+					const totalLen = chunks.reduce((s, c) => s + c.length, 0);
+					const buf = new Uint8Array(totalLen);
+					let offset = 0;
+					for (const c of chunks) { buf.set(c, offset); offset += c.length; }
+					const raw = new TextDecoder().decode(buf);
+					const nlIdx = raw.indexOf("\n");
+					if (nlIdx === -1) { conn.destroy(); return; }
+					const header = raw.slice(0, nlIdx);
+					const body = raw.slice(nlIdx + 1);
+					const [method, reqPath] = header.split(" ", 2);
+
+					if (reqPath === "/candidates" && method === "POST") {
+						const requestId = ++latestRequestId;
+						const { keys = "" } = JSON.parse(body);
+						console.log(keys);
+						const pinyinInput = config.key2ZiInd(keys);
+						const result = await single_ci(pinyinInput, () => requestId !== latestRequestId);
+						const maxCandidates = 9;
+						const trimmed = { ...result, candidates: result.candidates.slice(0, maxCandidates) };
+						conn.end(`200\n${JSON.stringify(trimmed)}`);
+					} else if (reqPath === "/commit" && method === "POST") {
+						const { text = "", new: isNew = true, update = false } = JSON.parse(body);
+						if (text) {
+							commit(text, update, isNew).catch(e => console.error("pipe commit:", e));
+						}
+						conn.end(`200\n{"message":"ok"}`);
+					} else {
+						conn.end(`404\n{"error":"not found"}`);
+					}
+				} catch (e) {
+					try { conn.end(`500\n${String(e)}`); } catch {}
+				}
+			});
+		});
+		pipeServer.listen(PIPE_NAME, () => {
+			console.log(`Named Pipe 已启动: ${PIPE_NAME}`);
+		});
+		pipeServer.on("error", (e: Error) => {
+			console.error("Pipe error:", e.message);
+		});
+	});
 }
