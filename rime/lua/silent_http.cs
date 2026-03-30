@@ -1,6 +1,7 @@
 // silent_http.cs — 无窗口 HTTP 请求工具
 // 编译: csc /target:winexe /out:silent_http.exe silent_http.cs
-// 用法: silent_http.exe POST "http://127.0.0.1:5000/candidates" "输出文件路径" ["请求体"] ["Header1:Value1" "Header2:Value2" ...]
+// 用法: silent_http.exe METHOD URL OUTFILE [BODYFILE] [Header1:Value1 ...]
+// BODYFILE 为请求体文件路径，如果为 "-" 则无请求体
 using System;
 using System.IO;
 using System.Net;
@@ -12,14 +13,13 @@ class Program
     {
         if (args.Length < 3)
         {
-            File.WriteAllText(args.Length > 2 ? args[2] : "error.txt", "\nERROR");
             return;
         }
 
         string method = args[0];
         string url = args[1];
         string outFile = args[2];
-        string body = args.Length > 3 ? args[3] : null;
+        string bodyFile = args.Length > 3 ? args[3] : "-";
 
         try
         {
@@ -28,7 +28,6 @@ class Program
             req.Method = method;
             req.Timeout = 30000;
 
-            // 解析 headers（从第5个参数开始）
             for (int i = 4; i < args.Length; i++)
             {
                 int sep = args[i].IndexOf(':');
@@ -45,8 +44,9 @@ class Program
                 }
             }
 
-            if (body != null)
+            if (bodyFile != "-" && File.Exists(bodyFile))
             {
+                string body = File.ReadAllText(bodyFile, Encoding.UTF8);
                 if (req.ContentType == null)
                     req.ContentType = "application/json";
                 byte[] data = Encoding.UTF8.GetBytes(body);
