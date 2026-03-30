@@ -135,17 +135,20 @@ api.post("/commit", async (c) => {
 
 		// 词库持久化：保存新词到文件
 		if (newT && newT.length > 1 && !userWordsSet.has(newT)) {
+			userWordsSet.add(newT);
 			const canAdd = await checkAddUserWord(newT);
 			if (canAdd) {
-				addUserWord(newT);
-				userWordsSet.add(newT);
 				try {
 					Deno.writeTextFileSync(config.userWordsPath, newT + "\n", {
 						append: true,
 					});
+					addUserWord(newT);
 				} catch (e) {
+					userWordsSet.delete(newT);
 					console.error("保存用户词失败:", e);
 				}
+			} else {
+				userWordsSet.delete(newT);
 			}
 		}
 		if (isNew) {

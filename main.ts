@@ -641,6 +641,7 @@ export class LIME {
 				});
 			}
 		})();
+		if (isCancelled?.()) return { candidates: [] };
 
 		// 常规
 		for (const [

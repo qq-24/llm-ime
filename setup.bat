@@ -30,6 +30,11 @@ set "KEY="
 if not exist "key.txt" (
     echo 生成新密钥...
     for /f "tokens=3" %%a in ('deno run -A key.ts 2^>^&1 ^| findstr "Generated key:"') do set "KEY=%%a"
+    if "!KEY!"=="" (
+        echo [错误] 密钥生成失败，请检查依赖是否安装完整。
+        pause
+        exit /b 1
+    )
     echo 密钥: !KEY!
 ) else (
     echo key.txt 已存在。
@@ -73,18 +78,28 @@ copy /y "rime\lua\llm_pinyin.lua" "%RIME_DIR%\lua\" >nul
 :: 替换密钥
 powershell -Command "(Get-Content '%RIME_DIR%\lua\llm_pinyin.lua' -Encoding UTF8) -replace [regex]::Escape('你的密钥'), '!KEY!' | Set-Content '%RIME_DIR%\lua\llm_pinyin.lua' -Encoding UTF8"
 
-:: 配置 default.custom.yaml
+:: 配置 default.custom.yaml — 安全追加，不破坏已有配置
 findstr /c:"schema: llm" "%RIME_DIR%\default.custom.yaml" >nul 2>&1
 if errorlevel 1 (
     if not exist "%RIME_DIR%\default.custom.yaml" (
-        echo patch:> "%RIME_DIR%\default.custom.yaml"
-        echo     schema_list/+:>> "%RIME_DIR%\default.custom.yaml"
-        echo         - schema: llm>> "%RIME_DIR%\default.custom.yaml"
+        (
+            echo patch:
+            echo     schema_list/+:
+            echo         - schema: llm
+        ) > "%RIME_DIR%\default.custom.yaml"
     ) else (
-        echo.>> "%RIME_DIR%\default.custom.yaml"
-        echo patch:>> "%RIME_DIR%\default.custom.yaml"
-        echo     schema_list/+:>> "%RIME_DIR%\default.custom.yaml"
-        echo         - schema: llm>> "%RIME_DIR%\default.custom.yaml"
+        findstr /c:"schema_list" "%RIME_DIR%\default.custom.yaml" >nul 2>&1
+        if errorlevel 1 (
+            (
+                echo.
+                echo     schema_list/+:
+                echo         - schema: llm
+            ) >> "%RIME_DIR%\default.custom.yaml"
+        ) else (
+            (
+                echo         - schema: llm
+            ) >> "%RIME_DIR%\default.custom.yaml"
+        )
     )
 )
 
@@ -108,6 +123,5 @@ echo.
 echo 使用方法：
 echo   1. 双击 start.bat 启动服务器
 echo   2. 切换到"大模型拼音"输入法即可使用
-echo   3. Web 演示：http://127.0.0.1:5000/demo.html?passwd=!KEY!
 echo.
 pause
