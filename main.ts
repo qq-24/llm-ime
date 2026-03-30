@@ -371,7 +371,7 @@ export class LIME {
 
 		await this.modelEvalLock.acquire();
 		if (isCancelled?.()) return { candidates: [] };
-		// 处理待处理的 commit tokens
+		// 处理 pending commit
 		while (this.pendingCommitTokens.length > 0) {
 			const pc = this.pendingCommitTokens.shift()!;
 			await this.fastTryOmitContext(pc.preLen);
