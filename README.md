@@ -6,7 +6,7 @@
 
 ### 1. 准备
 
-- 安装 [Deno](https://deno.com/)
+- 安装 [Deno](https://deno.com/)（Windows 打开 PowerShell 运行：`irm https://deno.land/install.ps1 | iex`）
 - 安装 [小狼毫 (Weasel)](https://rime.im/)
 - 下载一个 GGUF 模型，放到和 lime 同级的目录：
 
