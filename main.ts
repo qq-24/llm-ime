@@ -600,7 +600,7 @@ export class LIME {
 
 			await this.fastTryOmitContext(l);
 
-			for (let _i = 0; _i < Math.min(l, 4); _i++) {
+			for (let _i = 0; _i < Math.min(l, 8); _i++) {
 				if (isCancelled?.()) return { candidates: [] };				const next = this.longSentenceCache.at(-1)?.nextResult;
 				if (!next) {
 					console.log("no next");
@@ -625,6 +625,8 @@ export class LIME {
 							break;
 						}
 					}
+				} else {
+					break;
 				}
 			}
 
