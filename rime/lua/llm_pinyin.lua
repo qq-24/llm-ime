@@ -90,7 +90,7 @@ function translator.func(input, seg, env)
       local word = string.gsub(v['word'], "'", " ")
       local cand_end = seg.start + v['consumedkeys']
       if cand_end > seg._end then cand_end = seg._end end
-      local c = Candidate("", seg.start, cand_end, word, "")
+      local c = Candidate("", seg.start, cand_end, word, "⚡")
       c.quality = 2
       c.preedit = v["preedit"]
       yield(c)
