@@ -84,17 +84,19 @@ static int l_request(lua_State *L) {
     req[written + body_len] = '\0'; // 结束标记
     req_len = written + body_len + 1;
 
-    // 连接管道
-    if (!WaitNamedPipeA(PIPE_NAME, 5000)) {
-        free(req);
-        pL_pushnil(L); pL_pushstring(L, "pipe wait timeout"); return 2;
+    // 连接管道（重试 3 次）
+    HANDLE hPipe = INVALID_HANDLE_VALUE;
+    for (int retry = 0; retry < 3; retry++) {
+        if (WaitNamedPipeA(PIPE_NAME, 3000)) {
+            hPipe = CreateFileA(PIPE_NAME, GENERIC_READ | GENERIC_WRITE,
+                0, NULL, OPEN_EXISTING, 0, NULL);
+            if (hPipe != INVALID_HANDLE_VALUE) break;
+        }
+        Sleep(50);
     }
-
-    HANDLE hPipe = CreateFileA(PIPE_NAME, GENERIC_READ | GENERIC_WRITE,
-        0, NULL, OPEN_EXISTING, 0, NULL);
     if (hPipe == INVALID_HANDLE_VALUE) {
         free(req);
-        pL_pushnil(L); pL_pushstring(L, "pipe open failed"); return 2;
+        pL_pushnil(L); pL_pushstring(L, "pipe connect failed"); return 2;
     }
 
     DWORD mode = PIPE_READMODE_BYTE;
