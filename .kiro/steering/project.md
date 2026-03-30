@@ -114,3 +114,14 @@ inclusion: always
 - 结论：base 模型远优于 instruct 模型用于输入法
 - 最终选择 Qwen3.5-2B-Base.Q4_K_M.gguf
 - luna_pinyin 词典开启 sentence+completion 作为兜底（initial_quality: 0.5）
+
+### 2026-03-30 21:22 lime-critical-fixes 执行
+- 修复 async_request 缺少 \0 结束标记（commit 请求终于能到达服务端）
+- 修复 realloc 失败处理（变量遮蔽 bug 一并修复）
+- 候选词排序改为按 pinyin.length 分组后组内按 score 降序（LLM 概率信息不再丢失）
+- 用户词概率从 0 改为 0.01，checkAddUserWord 增加联合概率过滤
+- isCancelled 时不再向 longSentenceCache 写入空 Map
+- Named Pipe commit 补全自动学习逻辑（提取 commitAndLearn 公共函数）
+- 新增 tokenTextCache 预计算缓存，filterByPinyin 不再重复调用 detoken
+- llm_pinyin.lua 密钥改回占位符
+- 创建 .kiro/INTENT.md 记录设计决策
