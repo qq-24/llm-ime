@@ -390,10 +390,8 @@ export class LIME {
 
 		const c: Candidate[] = [];
 
-		const { release } = await this.modelEvalLock.lock();
-		try {
-		if (isCancelled?.()) return { candidates: [] };
-		await this.fastTryOmitContext(pinyin_input.length);
+		await this.modelEvalLock.acquire();
+		if (isCancelled?.()) return { candidates: [] };		await this.fastTryOmitContext(pinyin_input.length);
 
 		const filterByPinyin = (
 			pinyin_input: ZiIndL,
@@ -689,9 +687,6 @@ export class LIME {
 			console.log("is empty");
 		}
 		return { candidates: c };
-		} finally {
-			release();
-		}
 	};
 
 	init_ctx = async () => {
