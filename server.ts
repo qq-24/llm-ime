@@ -17,7 +17,8 @@ try {
 
 const config = userConfig || (await import("./config.ts")).default;
 
-const { single_ci, commit, getUserData, addUserWord } = config.runner;
+const { single_ci, commit, getUserData, addUserWord, checkAddUserWord } =
+	config.runner;
 
 function arrayLimtPush<T>(arr: T[], item: T, maxLen: number) {
 	arr.push(item);
@@ -52,6 +53,7 @@ export const inputLog: {
 	offsetTimes: {},
 };
 
+const userWordsSet = new Set<string>();
 try {
 	const words = Deno.readTextFileSync(config.userWordsPath)
 		.split("\n")
@@ -59,7 +61,7 @@ try {
 	const textEncoder = new TextEncoder();
 	for (const [i, w] of words.entries()) {
 		addUserWord(w);
-		Deno.stdout.writeSync(
+		userWordsSet.add(w);		Deno.stdout.writeSync(
 			textEncoder.encode(
 				`加载用户词 ${(((i + 1) / words.length) * 100).toFixed(2)}%\r`,
 			),
@@ -128,6 +130,22 @@ api.post("/commit", async (c) => {
 
 		const newT = await commit(text, shouldUpdate, isNew);
 
+
+		// 词库持久化：保存新词到文件
+		if (newT && newT.length > 1 && !userWordsSet.has(newT)) {
+			const canAdd = await checkAddUserWord(newT);
+			if (canAdd) {
+				addUserWord(newT);
+				userWordsSet.add(newT);
+				try {
+					Deno.writeTextFileSync(config.userWordsPath, newT + "\n", {
+						append: true,
+					});
+				} catch (e) {
+					console.error("保存用户词失败:", e);
+				}
+			}
+		}
 		if (isNew) {
 			if (inputLog.lastZiTime !== null)
 				arrayLimtPush(
