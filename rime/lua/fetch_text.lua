@@ -14,7 +14,7 @@
 ---@return string|nil response_body 响应体字符串，失败时为错误信息
 local function fetch_text(url, op)
     -- 构建 curl 命令
-    local command = string.format("curl -s -w '\n%%{http_code}' --request %s --url '%s'",
+    local command = string.format("curl -sk -w '\n%%{http_code}' --request %s --url '%s'",
         op.method or "GET", url)
 
     -- 添加 headers

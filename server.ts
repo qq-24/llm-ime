@@ -211,3 +211,31 @@ app.post("/commit", (c) => {
 });
 
 export default app;
+
+// 直接运行时自动启动 HTTPS（如果有证书）或 HTTP 服务器
+if (import.meta.main) {
+	const port = Number(Deno.env.get("PORT") || "5000");
+	let useTls = false;
+	let cert: string | undefined;
+	let key: string | undefined;
+
+	try {
+		const __dirname = new URL(".", import.meta.url).pathname.replace(/^\/([A-Z]:)/, "$1");
+		const certPath = __dirname + "cert.pem";
+		const keyPath = __dirname + "key.pem";
+		cert = Deno.readTextFileSync(certPath);
+		key = Deno.readTextFileSync(keyPath);
+		useTls = true;
+	} catch {
+		// 没有证书文件，使用 HTTP
+	}
+
+	if (useTls && cert && key) {
+		Deno.serve({ port, cert, key }, app.fetch);
+		console.log(`HTTPS 服务器已启动: https://127.0.0.1:${port}`);
+	} else {
+		Deno.serve({ port }, app.fetch);
+		console.log(`HTTP 服务器已启动: http://127.0.0.1:${port}`);
+		console.log("提示：运行 deno run -A gen_cert.ts 生成证书后可启用 HTTPS");
+	}
+}

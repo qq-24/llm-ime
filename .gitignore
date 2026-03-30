@@ -2,3 +2,5 @@ key.txt
 node_modules
 user_config.ts
 userword/preload_word.txt
+cert.pem
+key.pem

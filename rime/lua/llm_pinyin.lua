@@ -8,7 +8,7 @@ local headers = {
   ['content-Type'] = 'application/json'
 }
 
-local base_url = "http://127.0.0.1:5000"
+local base_url = "https://127.0.0.1:5000"
 
 local translator = {}
 
