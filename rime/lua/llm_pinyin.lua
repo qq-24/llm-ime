@@ -18,6 +18,7 @@ function translator.init(env)
   env.notifier = env.engine.context.commit_notifier:connect(function(ctx)
     local commit = ctx.commit_history:back()
     if commit then
+      -- 同步 commit，确保上下文在下次 candidates 前更新
       fetch_text(base_url .. "/commit", {
         headers = headers,
         method = "POST",
@@ -25,8 +26,7 @@ function translator.init(env)
           text = commit.text,
           update = true,
           new = true
-        }),
-        async = true
+        })
       })
     end
   end)
@@ -44,6 +44,7 @@ function translator.func(input, seg, env)
   if preedit ~= '' then
     local had_select_text = string.sub(preedit, 0, string.len(preedit) - (seg._end - seg.start))
     if had_select_text ~= '' then
+      -- 中间 commit 可以异步（不影响最终上屏的 commit）
       fetch_text(base_url .. "/commit", {
         headers = headers,
         method = "POST",
@@ -57,7 +58,7 @@ function translator.func(input, seg, env)
     end
   end
 
-  -- 首次输入时读取输入框上下文（只读一次，作为初始上下文）
+  -- 首次输入时读取输入框上下文
   if not context_initialized then
     local http = package.loaded["http"]
     if http and http.get_context then
@@ -71,8 +72,7 @@ function translator.func(input, seg, env)
             text = surrounding,
             update = true,
             new = true
-          }),
-          async = true
+          })
         })
       end
     end
