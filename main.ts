@@ -35,8 +35,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 class Lock {
 	private pm: Promise<void> | null = null;
 
-	async acquire() {
-		if (this.pm) await this.pm;
+	async acquire(timeoutMs?: number) {
+		if (this.pm) {
+			if (timeoutMs !== undefined) {
+				await Promise.race([this.pm, new Promise<void>(r => setTimeout(r, timeoutMs))]);
+			} else {
+				await this.pm;
+			}
+		}
 	}
 
 	async lock() {
@@ -113,6 +119,7 @@ export class LIME {
 
 	private last_result: Map<ExToken, number> | undefined;
 	/** 长句补全，记录拼音和token对 */
+	private pendingCommitTokens: Array<{ pre: any[]; last: any; preLen: number }> = [];
 	private longSentenceCache: {
 		py: ZiIndL;
 		matchPY: ZiIndAndKey[];
@@ -284,36 +291,8 @@ export class LIME {
 
 		const pre = to_run.slice(0, -1);
 		const last = to_run[to_run.length - 1];
-		const { release } = await this.modelEvalLock.lock();
-		// 强制commit耗时的部分为异步执行，避免请求阻塞
-		(async () => {
-			await this.fastTryOmitContext(pre.length + 1);
-			// todo 根据缓存判断，比如长句实际上已经近似提交了
-			await this.sequence.eraseContextTokenRanges([
-				{
-					start: this.lastCommitOffset,
-					end: this.sequence.contextTokens.length,
-				},
-			]);
-			const res = await this.sequence.controlledEvaluate([
-				...pre,
-				[
-					last,
-					{
-						generateNext: {
-							probabilities: true,
-						},
-					},
-				],
-			]);
-			this.last_result = res.at(-1)?.next.probabilities; // todo 如果在自定义中某个tk值比较大，那尝试多运行一步
-			// 临时
-			for (const i of this.userTokens.keys()) {
-				this.last_result?.set(i, 0);
-			}
-			this.lastCommitOffset = this.sequence.contextTokens.length;
-			release();
-		})();
+		// 入队列，在 single_ci 开始时处理（不阻塞）
+		this.pendingCommitTokens.push({ pre, last, preLen: pre.length + 1 });
 
 		this.omitContext.reset();
 
@@ -390,8 +369,27 @@ export class LIME {
 
 		const c: Candidate[] = [];
 
-		await this.modelEvalLock.acquire();
-		if (isCancelled?.()) return { candidates: [] };		await this.fastTryOmitContext(pinyin_input.length);
+		await this.modelEvalLock.acquire(100);
+		if (isCancelled?.()) return { candidates: [] };
+		// 处理待处理的 commit tokens
+		while (this.pendingCommitTokens.length > 0) {
+			const pc = this.pendingCommitTokens.shift()!;
+			await this.fastTryOmitContext(pc.preLen);
+			await this.sequence.eraseContextTokenRanges([{
+				start: this.lastCommitOffset,
+				end: this.sequence.contextTokens.length,
+			}]);
+			const res = await this.sequence.controlledEvaluate([
+				...pc.pre,
+				[pc.last, { generateNext: { probabilities: true } }],
+			]);
+			this.last_result = res.at(-1)?.next.probabilities;
+			for (const i of this.userTokens.keys()) {
+				this.last_result?.set(i, 0);
+			}
+			this.lastCommitOffset = this.sequence.contextTokens.length;
+			if (isCancelled?.()) return { candidates: [] };
+		}		await this.fastTryOmitContext(pinyin_input.length);
 
 		const filterByPinyin = (
 			pinyin_input: ZiIndL,
@@ -462,7 +460,7 @@ export class LIME {
 
 			return new_last_result;
 		};
-		const new_last_result = filterByPinyin(pinyin_input, this.last_result);
+		const new_last_result = filterByPinyin(pinyin_input, this.last_result!);
 
 		if (isCancelled?.()) return { candidates: [] };
 		// 首个候选补全为长句

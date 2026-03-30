@@ -135,67 +135,37 @@ api.post("/commit", async (c) => {
 		if (!text) {
 			throw new HTTPException(400, { message: "未提供文本内容" });
 		}
-
-		const newT = await commit(text, shouldUpdate, isNew);
-
-
-		// 词库持久化：保存新词到文件
-		if (newT && newT.length > 1 && !userWordsSet.has(newT)) {
-			userWordsSet.add(newT);
-			const canAdd = await checkAddUserWord(newT);
-			if (canAdd) {
-				try {
-					Deno.writeTextFileSync(config.userWordsPath, newT + "\n", {
-						append: true,
-					});
-					addUserWord(newT);
-				} catch (e) {
-					userWordsSet.delete(newT);
-					console.error("保存用户词失败:", e);
+		// 立即返回，后台处理 commit（避免阻塞 Rime 的下一次请求）
+		const commitAsync = async () => {
+			try {
+				const newT = await commit(text, shouldUpdate, isNew);
+				if (newT && newT.length > 1 && !userWordsSet.has(newT)) {
+					userWordsSet.add(newT);
+					const canAdd = await checkAddUserWord(newT);
+					if (canAdd) {
+						try {
+							Deno.writeTextFileSync(config.userWordsPath, newT + "\n", { append: true });
+							addUserWord(newT);
+						} catch (e) {
+							userWordsSet.delete(newT);
+							console.error("save word error:", e);
+						}
+					} else {
+						userWordsSet.delete(newT);
+					}
 				}
-			} else {
-				userWordsSet.delete(newT);
+			} catch (e) {
+				console.error("commit error:", e);
 			}
-		}
-		if (isNew) {
-			if (inputLog.lastZiTime !== null)
-				arrayLimtPush(
-					inputLog.ziDeltaTimes,
-					(Date.now() - inputLog.lastZiTime) / text.length,
-					inputLogMaxLen,
-				);
-			inputLog.lastZiTime = null;
-			inputLog.lastKeyTime = null;
-			inputLog.ziCount += text.length;
-		}
-		{
-			const offset = inputLog.lastCandidates.candidates.indexOf(newT ?? "");
-			if (offset !== -1 && inputLog.lastCandidates.time !== 0) {
-				const time = Date.now();
-				const ofts = inputLog.offsetTimes[offset] || [];
-				arrayLimtPush(
-					ofts,
-					time - inputLog.lastCandidates.time,
-					inputLogMaxLen,
-				);
-				inputLog.offsetTimes[offset] = ofts;
-			}
-			inputLog.lastCandidates = {
-				time: 0,
-				candidates: [],
-			};
-		}
-
-		return c.json({
-			message: "文本提交成功",
-		});
-	} catch (error) {
-		if (error instanceof HTTPException) throw error;
-		console.error("提交文本失败:", error);
-		throw new HTTPException(400, { message: "请求数据格式错误" });
+		};
+		commitAsync();
+		return c.json({ message: "文本提交成功" });
+	} catch (e) {
+		if (e instanceof HTTPException) throw e;
+		console.error("commit route error:", e);
+		throw new HTTPException(400, { message: "bad request" });
 	}
 });
-
 api.get("/userdata", (c) => {
 	return c.json(getUserData());
 });
