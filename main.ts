@@ -67,7 +67,7 @@ export async function loadModel(op?: {
 		path.join(__dirname, "../Qwen3-0.6B-GGUF/Qwen3-0.6B-IQ4_XS.gguf");
 
 	const llama = await getLlama({
-		gpu: "vulkan",
+		gpu: "auto",
 	});
 
 	console.log("加载模型", modelPath);
@@ -618,7 +618,7 @@ export class LIME {
 
 			await this.fastTryOmitContext(l);
 
-			for (let _i = 0; _i < Math.min(l, 8); _i++) {
+			for (let _i = 0; _i < Math.min(l, 16); _i++) {
 				if (isCancelled?.()) return { candidates: [] };
 				const next = this.longSentenceCache.at(-1)?.nextResult;
 				if (!next) {

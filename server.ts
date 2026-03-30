@@ -117,8 +117,8 @@ api.post("/candidates", async (c) => {
 			candidates: result.candidates.map((c) => c.word),
 		};
 
-	// 限制返回候选词数量，避免 Rime lua 端解析巨大 JSON 卡死
-	const maxCandidates = 9;
+	// 限制返回候选词数量
+	const maxCandidates = 20;
 	const trimmed = {
 		...result,
 		candidates: result.candidates.slice(0, maxCandidates),
@@ -268,7 +268,7 @@ if (import.meta.main) {
 						lastPipeKeys = keys;
 						const pinyinInput = config.key2ZiInd(keys);
 						const result = await single_ci(pinyinInput, () => requestId !== latestRequestId, isTyping);
-						const maxCandidates = 9;
+						const maxCandidates = 20;
 						const trimmed = { ...result, candidates: result.candidates.slice(0, maxCandidates) };
 						conn.end(`200\n${JSON.stringify(trimmed)}`);
 					} else if (reqPath === "/commit" && method === "POST") {
