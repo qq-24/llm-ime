@@ -1,7 +1,7 @@
 local json = require("json")
 local fetch_text = require("fetch_text")
 
-local key = "GG5MREnciQt17G2GwKxK8LldZIRkSVkDayO8maQbQPY"
+local key = "你的密钥"
 
 local headers = {
   Authorization = 'Bearer ' .. key,

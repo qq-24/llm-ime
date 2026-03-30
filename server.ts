@@ -126,6 +126,29 @@ api.post("/candidates", async (c) => {
 	return c.json(trimmed);
 });
 
+
+async function commitAndLearn(text: string, shouldUpdate: boolean, isNew: boolean) {
+	try {
+		const newT = await commit(text, shouldUpdate, isNew);
+		if (newT && newT.length > 1 && !userWordsSet.has(newT)) {
+			userWordsSet.add(newT);
+			const canAdd = await checkAddUserWord(newT);
+			if (canAdd) {
+				try {
+					Deno.writeTextFileSync(config.userWordsPath, newT + "\n", { append: true });
+					addUserWord(newT);
+				} catch (e) {
+					userWordsSet.delete(newT);
+					console.error("save word error:", e);
+				}
+			} else {
+				userWordsSet.delete(newT);
+			}
+		}
+	} catch (e) {
+		console.error("commit error:", e);
+	}
+}
 api.post("/commit", async (c) => {
 	try {
 		const body = await c.req.json();
@@ -136,30 +159,7 @@ api.post("/commit", async (c) => {
 		if (!text) {
 			throw new HTTPException(400, { message: "未提供文本内容" });
 		}
-		// 立即返回，后台处理 commit（避免阻塞 Rime 的下一次请求）
-		const commitAsync = async () => {
-			try {
-				const newT = await commit(text, shouldUpdate, isNew);
-				if (newT && newT.length > 1 && !userWordsSet.has(newT)) {
-					userWordsSet.add(newT);
-					const canAdd = await checkAddUserWord(newT);
-					if (canAdd) {
-						try {
-							Deno.writeTextFileSync(config.userWordsPath, newT + "\n", { append: true });
-							addUserWord(newT);
-						} catch (e) {
-							userWordsSet.delete(newT);
-							console.error("save word error:", e);
-						}
-					} else {
-						userWordsSet.delete(newT);
-					}
-				}
-			} catch (e) {
-				console.error("commit error:", e);
-			}
-		};
-		commitAsync();
+		commitAndLearn(text, shouldUpdate, isNew);
 		return c.json({ message: "文本提交成功" });
 	} catch (e) {
 		if (e instanceof HTTPException) throw e;
@@ -274,7 +274,7 @@ if (import.meta.main) {
 					} else if (reqPath === "/commit" && method === "POST") {
 						const { text = "", new: isNew = true, update = false } = JSON.parse(body);
 						if (text) {
-							commit(text, update, isNew).catch(e => console.error("pipe commit:", e));
+							commitAndLearn(text, update, isNew).catch(e => console.error("pipe commit:", e));
 						}
 						conn.end(`200\n{"message":"ok"}`);
 					} else {

@@ -111,6 +111,8 @@ export class LIME {
 	first_pinyin_token = new Map<string, Set<number>>();
 	unIndexedZi = new Map<string, Set<string>>();
 
+	private tokenTextCache = new Map<ExToken, string>();
+
 	private pre_context = "下面的内容主题多样";
 	last_context_data = { context: "" };
 	private userTokens = new Map<ExToken, Array<Token>>();
@@ -180,6 +182,7 @@ export class LIME {
 		for (const token_id of model.iterateAllTokens()) {
 			const token = model.detokenize([token_id]);
 			if (!token) continue;
+			this.tokenTextCache.set(token_id, token);
 			const pinyins = trans(token);
 			allSymbol.delete(token);
 			if (pinyins.length) {
@@ -344,12 +347,14 @@ export class LIME {
 		const token_id = this.tokenIndex++;
 
 		this.userTokens.set(token_id, ts);
+		this.tokenTextCache.set(token_id, this.model.detokenize(ts));
 
 		const findex = this.userTokensFirstIndex.get(ts[0]) ?? new Set();
 		findex.add(token_id);
 		this.userTokensFirstIndex.set(ts[0], findex);
 
 		const pys = ts.flatMap((i) => this.token_pinyin_map.get(i) || []);
+		if (pys.length === 0) return false;
 
 		this.token_pinyin_map.set(token_id, pys);
 		for (const fp of pys[0]) {
@@ -421,7 +426,7 @@ export class LIME {
 
 			for (const [token_id, token_prob] of last_result) {
 				if (!ftokenid.has(token_id)) continue;
-				const token = this.detoken([token_id]);
+				const token = this.tokenTextCache.get(token_id) ?? this.detoken([token_id]);
 				if (!token) continue;
 				if (["\t", "\n", " "].includes(token[0])) continue;
 
