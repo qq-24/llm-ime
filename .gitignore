@@ -5,3 +5,6 @@ userword/preload_word.txt
 cert.pem
 key.pem
 *.cs
+rime/lua/librime.a
+rime/lua/rime.def
+rime/lua/rime2.def
