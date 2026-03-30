@@ -373,6 +373,7 @@ export class LIME {
 		if (isCancelled?.()) return { candidates: [] };
 		// 处理 pending commit：只对最后一个生成概率，中间的只 feed 上下文
 		while (this.pendingCommitTokens.length > 0) {
+			if (isCancelled?.()) break; // 跳过剩余 pending，用旧的 last_result
 			const pc = this.pendingCommitTokens.shift()!;
 			const isLast = this.pendingCommitTokens.length === 0;
 			await this.fastTryOmitContext(pc.preLen);
