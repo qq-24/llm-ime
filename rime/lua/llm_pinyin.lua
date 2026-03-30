@@ -11,9 +11,10 @@ local headers = {
 local base_url = "http://127.0.0.1:5000"
 
 local translator = {}
-local last_context_sent = ""
+local context_initialized = false
 
 function translator.init(env)
+  context_initialized = false
   env.notifier = env.engine.context.commit_notifier:connect(function(ctx)
     local commit = ctx.commit_history:back()
     if commit then
@@ -33,7 +34,7 @@ end
 
 function translator.fini(env)
   env.notifier:disconnect()
-  last_context_sent = ""
+  context_initialized = false
   collectgarbage()
 end
 
@@ -56,22 +57,24 @@ function translator.func(input, seg, env)
     end
   end
 
-  -- 非阻塞读取输入框上下文（后台线程，返回缓存结果）
-  local http = package.loaded["http"]
-  if http and http.get_context then
-    local ok2, surrounding = pcall(http.get_context, "200")
-    if ok2 and surrounding and #surrounding > 0 and surrounding ~= last_context_sent then
-      last_context_sent = surrounding
-      fetch_text(base_url .. "/commit", {
-        headers = headers,
-        method = "POST",
-        source = json.encode({
-          text = surrounding,
-          update = false,
-          new = true
-        }),
-        async = true
-      })
+  -- 首次输入时读取输入框上下文（只读一次，作为初始上下文）
+  if not context_initialized then
+    local http = package.loaded["http"]
+    if http and http.get_context then
+      local ok2, surrounding = pcall(http.get_context, "200")
+      if ok2 and surrounding and #surrounding > 0 then
+        context_initialized = true
+        fetch_text(base_url .. "/commit", {
+          headers = headers,
+          method = "POST",
+          source = json.encode({
+            text = surrounding,
+            update = true,
+            new = true
+          }),
+          async = true
+        })
+      end
     end
   end
 
