@@ -665,6 +665,69 @@ export class LIME {
 		})();
 		if (isCancelled?.()) return { candidates: [] };
 
+		// 额外长句候选：对第 2-3 个起始候选各做一次简化长句补全
+		{
+			const entries = [...new_last_result.entries()].slice(1, 3);
+			for (const [startTokenId, startData] of entries) {
+				if (isCancelled?.()) return { candidates: [] };
+				if (pinyin_input.length === startData.py.length) continue;
+
+				const savedLen = this.sequence.contextTokens.length;
+				let rmpyx = pinyin_input.slice(startData.py.length);
+				const tklppy: ZiIndAndKey[] = [...startData.py];
+				const tkl: ExToken[] = [startTokenId];
+				let prob = startData.prob;
+				let lastResult = await (async () => {
+					const tks = this.exTokens([startTokenId]);
+					const r = (await this.sequence.controlledEvaluate([
+						...tks.slice(0, -1),
+						[tks.at(-1)!, { generateNext: { probabilities: true } }],
+					])).at(-1)?.next.probabilities || new Map<ExToken, number>();
+					for (const ntk of this.userTokens.keys()) r.set(ntk, 0.01);
+					return r;
+				})();
+
+				for (let _i = 0; _i < Math.min(rmpyx.length, 16); _i++) {
+					if (isCancelled?.()) break;
+					const f = filterByPinyin(rmpyx, lastResult);
+					if (f.size === 0) break;
+					const first = f.entries().next().value;
+					if (!first) break;
+					prob *= first[1].prob;
+					tklppy.push(...first[1].py);
+					tkl.push(first[0]);
+					rmpyx = pinyin_input.slice(tklppy.length);
+					const tks = this.exTokens([first[0]]);
+					lastResult = (await this.sequence.controlledEvaluate([
+						...tks.slice(0, -1),
+						[tks.at(-1)!, { generateNext: { probabilities: true } }],
+					])).at(-1)?.next.probabilities || new Map<ExToken, number>();
+					for (const ntk of this.userTokens.keys()) lastResult.set(ntk, 0.01);
+					if (rmpyx.length === 0) break;
+				}
+
+				// 回退 sequence 状态
+				if (this.sequence.contextTokens.length > savedLen) {
+					await this.sequence.eraseContextTokenRanges([{
+						start: savedLen,
+						end: this.sequence.contextTokens.length,
+					}]);
+				}
+
+				if (tkl.length > 1) {
+					c.push({
+						pinyin: tklppy.map((v) => v.ind),
+						score: prob,
+						word: this.detoken(tkl),
+						remainkeys: rmpyx.map((v) => v[0].ind),
+						preedit: tklppy.map((v) => v.preeditShow).join(" ") + (rmpyx.length ? " " : ""),
+						consumedkeys: tklppy.map((v) => v.key).join("").length,
+					});
+				}
+			}
+		}
+		if (isCancelled?.()) return { candidates: [] };
+
 		// 常规
 		for (const [
 			_,
