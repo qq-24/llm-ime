@@ -9,7 +9,7 @@ inclusion: always
 - `main.ts` — 核心引擎（LIME 类），LLM 模型加载、拼音匹配、候选生成、长句补全
 - `server.ts` — Hono HTTP 服务器 + Named Pipe 服务器，API 路由，词库持久化，请求取消
 - `config.ts` — 默认配置（模型路径、拼音方案、模糊音）
-- `user_config.ts` — 用户自定义配置（.gitignore 中，当前用 Qwen3.5-2B-UD-Q4_K_XL.gguf，模糊音关闭）
+- `user_config.ts` — 用户自定义配置（.gitignore 中，当前用 Qwen3.5-2B-Base.Q4_K_M.gguf，模糊音关闭）
 - `key.ts` — 密钥生成和验证（SHA-256 哈希存储）
 - `start.bat` — 启动脚本（杀旧进程、自动重启、纯英文避免编码问题）
 - `setup.bat` — 一键部署脚本
@@ -31,8 +31,9 @@ inclusion: always
 - Rime schema：script_translator + dictionary: luna_pinyin 让 abc_segmentor 产生 segment（必须有）。luna_pinyin 作为兜底词典（initial_quality: -1）。simplifier 繁转简。LLM 候选带 ⚡ 标记区分。
 - commit 机制：commit_notifier 同步发送（确保上下文在下次 candidates 前更新）。服务器端 commit 只入队列不推理，推理在 single_ci 开始时处理 pending 队列。中间 commit 只 feed 上下文（evaluate），最后一个才生成概率（controlledEvaluate），提速 5-6 倍。
 - 候选词限制：server.ts 限制返回最多 9 个
-- 长句补全：最多 8 个 token，无匹配时 break 避免空转
-- 请求取消：latestRequestId + isCancelled 回调
+- 长句补全：最多 8 个 token，无匹配时 break 避免空转。输入 < 3 个拼音组或用户还在打字时跳过（skipLongSentence）
+- 请求取消：latestRequestId + isCancelled 回调（注意：Rime lua 同步等管道响应期间 isCancelled 不生效，靠 skipLongSentence 替代）
+- 打字检测：服务器记住上次 keys，新 keys 是旧 keys 的延伸时 skipLongSentence=true
 - 模糊音：user_config.ts 显式关闭（fuzzy: { initial: {}, final: {} }）
 
 ## 不要动的代码
@@ -56,10 +57,20 @@ inclusion: always
 
 ## 已知限制
 
-- Qwen3.5-2B 模型对口语/网络用语识别不够好（如"真服了"→"振幅了"）
-- 单字母缩写输入（如 x→行）依赖上下文，准确率有限
-- 快速连续输入时 pending commit 处理需要时间，首次候选可能延迟
+- 通用 LLM 做输入法的根本局限：token 粒度与字粒度不匹配，准确率不如商业输入法（搜狗/微信等用专门的拼音→汉字翻译模型 + 几十亿条词频数据）
+- base 模型比 instruct 模型更适合输入法（纯续写 vs 回答问题），但 2B base 仍然不够准
+- 首字母缩写输入（如 gj→感觉）依赖上下文，准确率有限
+- 长输入时长句补全仍有延迟（每个 token 一次 GPU 推理）
 - UI Automation 上下文读取不是所有应用都支持
+- 快速输入时 pending commit 处理会增加首次候选延迟
+
+## 模型测试记录
+
+- Qwen3.5-0.8B-UD-Q4_K_XL（instruct）：太蠢，"我想吃"+fan 不出"饭"
+- Qwen3.5-2B-UD-Q4_K_XL（instruct）：稍好，"饭"排第一(0.51)，但口语识别差（"真服了"→"振幅了"）
+- Qwen3.5-4B-UD-Q4_K_XL（instruct）：反而更差，"我想吃"+fan "饭"不在列表
+- Qwen3.5-2B-Base.Q4_K_M（base）：最好，"饭"排第一(0.60)，续写更自然。当前使用。
+- 结论：base 模型 > instruct 模型用于输入法；更大不一定更好（instruct 训练会损害续写能力）
 
 ## 开发日志
 
@@ -90,3 +101,16 @@ inclusion: always
 - 修复模糊音默认开启问题（c→che）
 - UI Automation 后台线程读取输入框上下文
 - LLM 候选 ⚡ 标记区分词典兜底
+
+### 2026-03-30 19:00 性能审查与优化
+- 发现核心问题：isCancelled 在同步管道请求期间永远不生效（Rime lua 阻塞等响应）
+- P1 修复：服务器端 isTyping 检测（keys 在增长时 skipLongSentence=true），跳过 800-1600ms 的长句补全
+- P2 修复：commit_notifier 改 async 不阻塞上屏，去掉 translator.func 中重复的 had_select_text 提交
+- P3 修复：管道等待超时从 3 秒降到 500ms
+- P4 合并 pending commit 方案因 API 兼容问题回退，保留逐个处理（中间只 evaluate，最后才 controlledEvaluate）
+
+### 2026-03-30 19:30 模型对比测试
+- 测试 4 个模型：0.8B instruct / 2B instruct / 4B instruct / 2B base
+- 结论：base 模型远优于 instruct 模型用于输入法
+- 最终选择 Qwen3.5-2B-Base.Q4_K_M.gguf
+- luna_pinyin 词典开启 sentence+completion 作为兜底（initial_quality: 0.5）
