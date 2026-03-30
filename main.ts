@@ -369,7 +369,7 @@ export class LIME {
 
 		const c: Candidate[] = [];
 
-		await this.modelEvalLock.acquire(100);
+		await this.modelEvalLock.acquire();
 		if (isCancelled?.()) return { candidates: [] };
 		// 处理待处理的 commit tokens
 		while (this.pendingCommitTokens.length > 0) {
@@ -388,7 +388,6 @@ export class LIME {
 				this.last_result?.set(i, 0);
 			}
 			this.lastCommitOffset = this.sequence.contextTokens.length;
-			if (isCancelled?.()) return { candidates: [] };
 		}		await this.fastTryOmitContext(pinyin_input.length);
 
 		const filterByPinyin = (
