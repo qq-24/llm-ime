@@ -371,21 +371,26 @@ export class LIME {
 
 		await this.modelEvalLock.acquire();
 		if (isCancelled?.()) return { candidates: [] };
-		// 处理 pending commit
+		// 处理 pending commit：只对最后一个生成概率，中间的只 feed 上下文
 		while (this.pendingCommitTokens.length > 0) {
 			const pc = this.pendingCommitTokens.shift()!;
+			const isLast = this.pendingCommitTokens.length === 0;
 			await this.fastTryOmitContext(pc.preLen);
 			await this.sequence.eraseContextTokenRanges([{
 				start: this.lastCommitOffset,
 				end: this.sequence.contextTokens.length,
 			}]);
-			const res = await this.sequence.controlledEvaluate([
-				...pc.pre,
-				[pc.last, { generateNext: { probabilities: true } }],
-			]);
-			this.last_result = res.at(-1)?.next.probabilities;
-			for (const i of this.userTokens.keys()) {
-				this.last_result?.set(i, 0);
+			if (isLast) {
+				const res = await this.sequence.controlledEvaluate([
+					...pc.pre,
+					[pc.last, { generateNext: { probabilities: true } }],
+				]);
+				this.last_result = res.at(-1)?.next.probabilities;
+				for (const i of this.userTokens.keys()) {
+					this.last_result?.set(i, 0);
+				}
+			} else {
+				await this.sequence.evaluate([...pc.pre, pc.last]);
 			}
 			this.lastCommitOffset = this.sequence.contextTokens.length;
 		}		await this.fastTryOmitContext(pinyin_input.length);
